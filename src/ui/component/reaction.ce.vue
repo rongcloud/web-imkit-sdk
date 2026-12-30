@@ -126,13 +126,14 @@ const handleCountClick = () => {
 :host {
   display: inline-flex;
   min-width: 0;
+  width: max-content;
   max-width: 100%;
 }
 
 .rc-reaction {
   display: inline-flex;
   align-items: center;
-  width: 100%;
+  width: max-content;
   min-width: 0;
   max-width: 100%;
   padding: 2px 8px;

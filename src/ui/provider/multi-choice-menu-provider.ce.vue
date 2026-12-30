@@ -9,7 +9,8 @@
 import { onBeforeUnmount } from 'vue';
 import { RCKitModalForwardingType } from '@lib/core/EventDefined';
 import type { IRCKitCachedMessage } from '@lib/modules/MessageDataModule';
-import { MessageType, SentStatus } from '@rongcloud/imlib-next';
+import { canForwardMessage } from '@lib/modules/MessageMenu';
+import { MessageType } from '@rongcloud/imlib-next';
 import {
   forwarding, handleDeleteMessage, ctx,
 } from './context';
@@ -33,22 +34,12 @@ const handleForward = async (type: RCKitModalForwardingType) => {
     return;
   }
   const unaccepted: number[] = [];
-  const types: string[] = [
-    MessageType.TEXT, MessageType.IMAGE, MessageType.FILE,
-    MessageType.RICH_CONTENT, MessageType.HQ_VOICE, MessageType.VOICE,
-    MessageType.COMBINE, MessageType.COMBINE_V2, MessageType.GIF,
-    MessageType.SIGHT, MessageType.FILE, MessageType.REFERENCE,
-  ];
-  if (type === RCKitModalForwardingType.MERGE) {
-    const length = types.length - 1;
-    types.splice(length, 1);
-  }
 
   // 对选中的消息列表按升序排列
   const messages = props.messages.slice().sort((a, b) => a.sentTime - b.sentTime);
 
   messages.forEach((item, index) => {
-    if (!(types.includes(item.messageType) && item.sentStatus !== SentStatus.SENDING && item.sentStatus !== SentStatus.FAILED)) {
+    if (!canForwardMessage(item) || (type === RCKitModalForwardingType.MERGE && item.messageType === MessageType.REFERENCE)) {
       unaccepted.push(index + 1);
     }
   });

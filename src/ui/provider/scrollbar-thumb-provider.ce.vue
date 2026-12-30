@@ -47,21 +47,21 @@ const offsetRatio = computed(
 
 const thumb = ref<HTMLDivElement>();
 const instance = ref<HTMLDivElement>();
-let cursorDown = false;
-let originalOnSelectStart: any;
-
-const thumbState = ref<Partial<Record<'Y', number>>>({});
+let dragOffsetY: number | undefined;
+let originalOnSelectStart: typeof document.onselectstart;
 
 const clickThumbHandler = (e: MouseEvent) => {
   e.stopPropagation();
   if (e.ctrlKey || [1, 2].includes(e.button)) return;
   window.getSelection()?.removeAllRanges();
 
-  startDrag(e);
+  e.stopImmediatePropagation();
   const el = e.currentTarget as HTMLDivElement;
-  if (!el) return;
-  // 记录点击滑块的位置
-  thumbState.value.Y = e.clientY - el.getBoundingClientRect().top;
+  dragOffsetY = e.clientY - el.getBoundingClientRect().top;
+  originalOnSelectStart = document.onselectstart;
+  document.onselectstart = () => false;
+  document.addEventListener('mousemove', mouseMoveDocumentHandler);
+  document.addEventListener('mouseup', mouseUpDocumentHandler);
 };
 
 const clickTrackHandler = (e: MouseEvent) => {
@@ -77,43 +77,24 @@ const clickTrackHandler = (e: MouseEvent) => {
   emit('handlemove', thumbPositionPercentage);
 };
 
-const restoreOnselectstart = () => {
-  if (document.onselectstart !== originalOnSelectStart) document.onselectstart = originalOnSelectStart;
-};
-const startDrag = (e: MouseEvent) => {
-  e.stopImmediatePropagation();
-  cursorDown = true;
-  document.addEventListener('mousemove', mouseMoveDocumentHandler);
-  document.addEventListener('mouseup', mouseUpDocumentHandler);
-  originalOnSelectStart = document.onselectstart;
-  document.onselectstart = () => false;
-};
-
 const mouseMoveDocumentHandler = (e: MouseEvent) => {
-  if (!instance.value || !thumb.value) return;
-  if (cursorDown === false) return;
-  const prevPage = thumbState.value.Y;
-  if (!prevPage) return;
-  const offset = (instance.value.getBoundingClientRect().top - e.clientY) * -1;
-  const thumbClickPosition = thumb.value.offsetHeight - prevPage;
-  const thumbPositionPercentage = ((offset - thumbClickPosition) * 100 * offsetRatio.value)
+  if (!instance.value || !thumb.value || dragOffsetY === undefined) return;
+  const offset = e.clientY - instance.value.getBoundingClientRect().top;
+  const thumbPositionPercentage = ((offset - dragOffsetY) * 100 * offsetRatio.value)
     / instance.value.offsetHeight;
 
   emit('handlemove', thumbPositionPercentage);
 };
 
 const mouseUpDocumentHandler = () => {
-  cursorDown = false;
-  thumbState.value.Y = 0;
+  if (dragOffsetY === undefined) return;
+  dragOffsetY = undefined;
   document.removeEventListener('mousemove', mouseMoveDocumentHandler);
   document.removeEventListener('mouseup', mouseUpDocumentHandler);
-  restoreOnselectstart();
+  document.onselectstart = originalOnSelectStart;
 };
 
-onBeforeUnmount(() => {
-  restoreOnselectstart();
-  document.removeEventListener('mouseup', mouseUpDocumentHandler);
-});
+onBeforeUnmount(mouseUpDocumentHandler);
 
 </script>
 <style>

@@ -246,19 +246,19 @@ export class ConversationDataModule extends RCKitModule {
 
   private async _onDeleteMessages(evt: MessagesDeletedEvent) {
     const list: IRCKitDeleteMessageData[] = evt.data;
-
-    // 所有被同一批次删除或撤销的消息，必定属于为同一会话，且为时间正序排列，取最后一条消息即可
-    const { target, recallMsg } = list[list.length - 1]!;
-    const cached = this._pool.get(trans2ConversationKey(target));
+    if (list.length === 0) return;
+    const { target: firstTarget } = list[0];
+    const cached = this._pool.get(trans2ConversationKey(firstTarget));
     if (!cached) {
       return;
     }
 
     // Electron 撤回消息不会作为消息通知给 UI，所以在 DeleteMessage 更新会话状态
-    if (electronExtension.enable() && recallMsg) {
+    const electronRecall = electronExtension.enable() ? list.find(({ recallMsg }) => !!recallMsg)?.recallMsg : undefined;
+    if (electronRecall) {
       const state = this._getUnreadState(cached)!;
       this._invalidateUnreadState(cached);
-      const { conversationType, targetId, channelId } = recallMsg;
+      const { conversationType, targetId, channelId } = electronRecall;
       const { data } = await getConversation({ conversationType, targetId, channelId });
       if (!data || !this._isCurrentUnreadState(state)) return;
       this._paddingData(cached, data!);
@@ -268,14 +268,12 @@ export class ConversationDataModule extends RCKitModule {
     }
 
     const { latestMessage } = cached;
-    if (!latestMessage
-      || (latestMessage.transactionId !== target.transactionId && latestMessage.messageUId !== target.messageUId)
-    ) {
-      return;
-    }
+    if (!latestMessage) return;
+    const latestDeletion = list.find(({ target }) => this._matchesLatestMessage(latestMessage, target));
+    if (!latestDeletion) return;
 
     // 更新会话最后一条消息, TODO: 可以考虑缓存的最后一条消息赋值给 latestMessage，防止出现为 null 的情况
-    cached.latestMessage = recallMsg || this.ctx.message.getConversationLatestMessage(cached);
+    cached.latestMessage = latestDeletion.recallMsg || this.ctx.message.getConversationLatestMessage(cached);
     this.ctx.dispatch(new RCKitEvent(InnerEvent.CONVERSATION_ITEM_CHANGE, [cached]));
   }
 
@@ -305,6 +303,7 @@ export class ConversationDataModule extends RCKitModule {
       }]);
       conversation = res[0]!;
     }
+    if (message.taskId && conversation.latestMessage && conversation.latestMessage.sentTime > message.sentTime) return;
     conversation.latestMessage = message;
     conversation.updateTime = message.sentTime;
     conversation.markReaded = true;
@@ -329,7 +328,7 @@ export class ConversationDataModule extends RCKitModule {
       }
 
       // 查看是否为回话的最后一条消息，否则不做处理
-      if (conversation.latestMessage && (conversation.latestMessage.transactionId === item.transactionId || conversation.latestMessage.messageUId === item.messageUId)) {
+      if (conversation.latestMessage && this._matchesLatestMessage(conversation.latestMessage, item)) {
         conversation.latestMessage = item;
         changed.push(conversation);
       }
@@ -338,6 +337,12 @@ export class ConversationDataModule extends RCKitModule {
     if (changed.length) {
       this.ctx.dispatch(new RCKitEvent(InnerEvent.CONVERSATION_ITEM_CHANGE, changed));
     }
+  }
+
+  private _matchesLatestMessage(latest: IRCKitCachedMessage, message: IRCKitCachedMessage): boolean {
+    return (Number.isFinite(latest.transactionId) && latest.transactionId === message.transactionId)
+      || (!!latest.messageUId && latest.messageUId === message.messageUId)
+      || (!!message.taskId && (latest.taskId === message.taskId || (!!latest.messageId && latest.messageId === message.messageId)));
   }
 
   protected _getMentionedType(userId: string, mentionedInfo?: { userIdList: string[], type: MentionedType }) {

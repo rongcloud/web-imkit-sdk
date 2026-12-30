@@ -1,35 +1,27 @@
 <template>
-  <div v-if="opened" class="rc-kit-msg-list" ref="messageViewportRef">
-    <!-- 消息列表 -->
-    <div
-      class="rc-kit-msg-list-scroll"
-      ref="messageListRef"
-      @scroll="handleScroll"
-      @touchstart.capture.passive="handleScrollTouchStart"
-      @touchmove.capture.passive="handleScrollTouchMove"
-      @touchend.capture.passive="handleScrollTouchEnd"
-      @touchcancel.capture.passive="handleScrollTouchEnd"
-      @wheel.passive="handleScrollWheel"
-      @keydown="handleScrollKeydown">
-      <div ref="messageBoxRef" style="padding: 10px;">
-      <div
-        v-if="topSpacerHeight"
-        class="rc-kit-msg-list-spacer"
-        :style="{ height: `${topSpacerHeight}px` }"
-      ></div>
-      <div
-        class="rc-kit-msg-list-box"
-        :class="{ 'rc-kit-msg-list-box-edit': typeof item !== 'string' && isVisibleEditor(item) }"
-        v-for="{ item, index, key } in virtualRenderList"
-        :key="key"
-        :data-virtual-index="index"
-        :data-virtual-is-last="index === messageRenderList.length - 1 ? 'true' : undefined"
-      >
+  <MessageListView
+    :opened="!!opened"
+    :items="virtualRenderList"
+    :item-count="messageRenderList.length"
+    :top-spacer-height="topSpacerHeight"
+    :bottom-spacer-height="bottomSpacerHeight"
+    :viewport-ref="setMessageViewportRef"
+    :list-ref="setMessageListRef"
+    :box-ref="setMessageBoxRef"
+    :is-editing="isVisibleEditor"
+    @scroll="handleScroll"
+    @touchstart="handleScrollTouchStart"
+    @touchmove="handleScrollTouchMove"
+    @touchend="handleScrollTouchEnd"
+    @touchcancel="handleScrollTouchEnd"
+    @wheel="handleScrollWheel"
+    @keydown="handleScrollKeydown">
+    <template #default="{ item, index }">
         <!-- 固定预留多选框列，切换模式时保持消息可用宽度不变 -->
         <div class="checkbox"
           v-if="typeof item !== 'string' && !isGreyMessage(item.messageType) && !isVisibleEditor(item)">
-          <label v-if="multiChoiceMode && item.sentStatus !== 10" :for="item.messageUId || `${item.transactionId}`">
-            <input :id="item.messageUId || `${item.transactionId}`" type="checkbox" v-model="selectedMessageUids" :value="item.messageUId || `${item.transactionId}`">
+          <label v-if="multiChoiceMode && item.sentStatus !== 10" :for="getMessageSelectionId(item)">
+            <input :id="getMessageSelectionId(item)" type="checkbox" v-model="selectedMessageUids" :value="getMessageSelectionId(item)">
             <span class="custom">
               <img :src="CHECKED_ICON" alt="CHECKED_ICON">
             </span>
@@ -67,10 +59,12 @@
               :url="handleUserProfiles(item).portraitUri"
               :width="32" :height="32"
               :style="{'opacity': showAvatar(item, messageRenderList[index -1]) ? 1 : 0}"
-              :radius="50" @click="handleIconClisk(item)" :online="false" v-if="bubbleShowPortrait(item)"></rc-icon>
+              :radius="50" @click="handleMessageAvatarClick(context, item, handleUserProfiles(item))" :online="false" v-if="bubbleShowPortrait(item)"></rc-icon>
 
             <div class="rc-kit-msg-bubble-wrapper" :class="{
               'rc-kit-msg-bubble-wrapper-right': bubbleStyleAlign(item),
+              'rc-kit-msg-bubble-wrapper-thread-root': isThreadEnabled && item.threadInfo?.isParent === true
+                && item.messageType !== MessageType.HQ_VOICE,
               'rc-kit-msg-bubble-wrapper-edit': isVisibleEditor(item),
               'rc-kit-msg-bubble-wrapper-file': item.messageType === MessageType.FILE,
             }">
@@ -96,10 +90,12 @@
                   'rc-kit-msg-bubble-file': item.messageType === MessageType.FILE,
                 }"
                 :show-sent-status="handleShowSentStatus(item)"
-                :bubble-color-style="bubbleColorStyle(item, showAvatar(item, messageRenderList[index -1]))"
+                :bubble-color-style="bubbleColorStyle(item)"
                 :content-layout="getMessageBubbleContentLayout(item.messageType)"
-                :has-quote="!!item.quoteInfo"
+                :has-quote="hasQuotePreview(item)"
                 :has-reactions="isReactionEnabled && item.reactions.length > 0"
+                :has-thread-footer="isThreadEnabled && item.threadInfo?.isParent === true
+                  && item.messageType !== MessageType.HQ_VOICE"
                 :menu-active="messageMenuStyle.display === 'block' && currentSelectMessage?.messageUId === item.messageUId"
                 :reaction-board-active="reactionPanelStyle.display !== 'none' && reactionTargetMessage?.messageUId === item.messageUId"
                 :is-item-hover="!multiChoiceMode && hoveredMessageUId === item.messageUId"
@@ -113,15 +109,18 @@
                 @touchcancel.passive="longPressTouchCancel">
                 <!-- 消息引用数据视图组件 -->
                 <rc-quote-info-view-provider
-                  v-if="item.quoteInfo"
+                  v-if="hasQuotePreview(item)"
                   slot="quote"
-                  :quote-info="item.quoteInfo" :legacy="item.messageType === MessageType.REFERENCE">
+                  @click.stop="handleQuoteInfoClick(item)"
+                  :quote-info="item.quoteInfo"
+                  :thread-info="isThreadEnabled ? item.threadInfo : undefined"
+                  :legacy="item.messageType === MessageType.REFERENCE">
                 </rc-quote-info-view-provider>
                 <!-- 消息组件 -->
                 <component
                   slot="content"
-                  @link="handleLinkClick"
-                  @click="handleBubbleClick(item)"
+                  @link="handleMessageLinkClick(context, $event)"
+                  @click="handleMessageBubbleClick(context, item)"
                   :is="getMessageComponentTag(item.messageType)"
                   :message="item"
                   :position="RCKitMessageComponentRenderPosition.MESSAGE_LIST"
@@ -133,6 +132,14 @@
                   :reactions="item.reactions"
                   :align="bubbleStyleAlign(item)"
                   :message="item"></rc-message-reactions-provider>
+                <button
+                  v-if="isThreadEnabled && item.threadInfo?.isParent === true && item.messageType !== MessageType.HQ_VOICE"
+                  slot="thread-footer"
+                  class="rc-kit-thread-reply-count"
+                  type="button"
+                  @click.stop="openThread(item)">
+                  {{ formatThreadReplyCount(item.threadInfo?.replyCount) }}
+                </button>
               </rc-message-bubble>
 
               <div v-if="!isH5 && !isVisibleEditor(item) && (item.editStatus === RCKitMessageEditStatus.UPDATING || item.editStatus === RCKitMessageEditStatus.FAILED)"
@@ -149,38 +156,39 @@
                   </button>
                 </div>
               </div>
-              <!-- 语音转文字状态展示 -->
-              <div class="rc-kit-stt-status"
-                v-if="item.messageType === MessageType.HQ_VOICE && item.messageUId && shouldShowSTTStatus(item.messageUId)"
-                :class="{ 'rc-kit-stt-status-right': bubbleStyleAlign(item) }">
-                <div v-if="getSTTStatus(item.messageUId) === 'converting'" class="rc-kit-stt-converting">
-                  <div class="rc-kit-stt-loading">
-                    <div class="rc-kit-stt-loading-dot"></div>
-                    <div class="rc-kit-stt-loading-dot"></div>
-                    <div class="rc-kit-stt-loading-dot"></div>
-                  </div>
-                </div>
-                <div v-else-if="getSTTStatus(item.messageUId) === 'error'" class="rc-kit-stt-error">
-                  <rc-icon :url="SENT_STATUS_FAILED_ICON" :radius="50" :width="16" :height="16" class="rc-kit-stt-error-icon"></rc-icon>
-                  <span class="rc-kit-stt-error-text">{{ sttErrorCodeMap[item.messageUId] === ErrorCode.SPEECH_TO_TEXT_MESSAGE_CONTENT_UNSUPPORTED ? $t('message.speech.to.text.unsupported') : $t('message.speech.to.text.failed') }}</span>
-                </div>
-                <div v-else-if="getSTTStatus(item.messageUId) === 'success'" class="rc-kit-stt-success">
-                  {{ getSTTText(item.messageUId)}}
-                </div>
-              </div>
+              <SpeechToTextStatus
+                v-if="item.messageType === MessageType.HQ_VOICE && item.messageUId"
+                :message-u-id="item.messageUId"
+                :align-right="bubbleStyleAlign(item)" />
+              <button
+                v-if="isThreadEnabled && item.messageType === MessageType.HQ_VOICE && item.threadInfo?.isParent === true"
+                class="rc-kit-thread-reply-count rc-kit-thread-reply-count-standalone"
+                type="button"
+                @click.stop="openThread(item)">
+                {{ formatThreadReplyCount(item.threadInfo?.replyCount) }}
+              </button>
             </div>
 
           </div>
         </template>
-      </div>
-      <div
-        v-if="bottomSpacerHeight"
-        class="rc-kit-msg-list-spacer"
-        :style="{ height: `${bottomSpacerHeight}px` }"
-      ></div>
-      </div>
-    </div>
-    <!-- 消息列表 End -->
+    </template>
+    <template #overlay>
+    <MessageListPaginationStatus
+      v-if="!isInitialMessageLoading && topPaginationStatus !== 'idle'"
+      :status="topPaginationStatus"
+      position="top"
+      :message="$tt('list.pagination.load-failed')"
+      :retry-label="$tt('list.pagination.retry')"
+      @retry="retryMessagePagination('top')">
+    </MessageListPaginationStatus>
+    <MessageListPaginationStatus
+      v-if="!isInitialMessageLoading && bottomPaginationStatus !== 'idle'"
+      :status="bottomPaginationStatus"
+      position="bottom"
+      :message="$tt('list.pagination.load-failed')"
+      :retry-label="$tt('list.pagination.retry')"
+      @retry="retryMessagePagination('bottom')">
+    </MessageListPaginationStatus>
     <!-- 滚动条 -->
     <rc-scrollbar-thumb-provider
       @handlemove="handleMove"
@@ -198,6 +206,13 @@
       }"
     ></rc-scrollbar-thumb-provider>
     <!-- 滚动条 End-->
+    <MessageListLoadStatus
+      v-if="initialMessageLoadFailed || isInitialMessageLoading"
+      :status="initialMessageLoadFailed ? 'failed' : 'loading'"
+      :message="$tt(initialMessageLoadFailed ? 'message.list.load-failed' : 'message.list.loading')"
+      :retry-label="initialMessageLoadFailed ? $tt('message.list.retry') : undefined"
+      @retry="retryInitialMessageLoad">
+    </MessageListLoadStatus>
     <!-- 消息菜单 -->
     <div
       v-if="isH5 && messageMenuStyle.display === 'block'"
@@ -255,13 +270,15 @@
       @close="handleCloseReadReceiptModal"
       @read-status-scroll="onReadReceiptScroll"
     ></rc-read-receipt-modal>
-  </div>
+    </template>
+  </MessageListView>
 </template>
 
 <script setup lang="ts">
 import {
   onMounted, ref, onBeforeUnmount, onUnmounted, nextTick, reactive, computed, watch,
 } from 'vue';
+import type { ComponentPublicInstance } from 'vue';
 import {
   electronExtension,
   getFirstUnreadMessage,
@@ -276,21 +293,26 @@ import {
   MessageType,
   SentStatus,
 } from '@rongcloud/imlib-next';
+import { RCKitCommand } from '@lib/enums/RCKitCommand';
+import { LogTag } from '@lib/enums/LogTag';
 import {
   ConversationSelectedEvent, MessagesDeletedEvent, FileUploadProgressEvent, InnerEvent, InsertNewMessagesEvent,
-  MessageStateChangeEvent, RCKitEvents, RCKitModalForwardingType, RecvNewMessagesEvent,
+  MessageReadReceiptInfoV5ChangeEvent, MessageStateChangeEvent, RCKitEvents,
+  RCKitModalForwardingType, RecvNewMessagesEvent,
 } from '@lib/core/EventDefined';
 import { StatisticKey } from '@lib/modules/Statistic';
 import { IRCKitCachedConversation } from '@lib/modules/conversation/IRCKitCachedConversation';
 import {
   ctx, selectReplyMessage,
-  openedConversation as opened, getSelectedGroupMember, currentUserProfile,
-  getMessageComponentTag, getMessageBubbleContentLayout, isGreyMessage,
+  openedConversation as opened, openedThread, getSelectedGroupMember, currentUserProfile,
+  openThread,
+  getMessageComponentTag, getMessageBubbleContentLayout, handleMessageAvatarClick, handleMessageBubbleClick, handleMessageLinkClick, isGreyMessage,
   messageList, forwarding, handleDeleteMessage, handleShowSentStatus, unreadCountBottom,
   handleRecallMessage,
-  sttStatusMap, sttTextMap, sttHiddenMap, sttErrorCodeMap,
+  getSpeechToTextStatus, showSpeechToText, hideSpeechToText,
 } from './context';
 import { $tt, $t } from '../i18n-vue';
+import { formatThreadReplyCount } from '../thread-reply-count';
 import {
   createLongPressSyntheticEvent, longPressTouchCancel, longPressTouchEnd, longPressTouchMove, longPressTouchStart,
 } from '../long-press';
@@ -301,11 +323,10 @@ import { IRCKitMessageBubbleCfg, RCKitBubbleLayout } from '../../modules/BubbleM
 import {
   isSameConversation, trans2ConversationKey, formatTime, findLastIndex, createRCKitCacheMessage, createScrollControl, isMobileDevice, normalizeColor,
 } from '../../helper';
-import { RCKitCommand } from '../../enums/RCKitCommand';
 import { RCKitMessageEditStatus } from '../../enums/RCKitMessageEditStatus';
 import { canReactToMessage, RCKitMessageMenuID } from '../../modules/MessageMenu';
 import {
-  CHECKED_ICON, SENT_STATUS_FAILED_ICON, MESSAGE_EDIT_UPDATING_ICON, MESSAGE_EDIT_FAILED_ICON,
+  CHECKED_ICON, MESSAGE_EDIT_UPDATING_ICON, MESSAGE_EDIT_FAILED_ICON,
 } from '../../assets';
 import { RCKitMessageComponentRenderPosition } from '../interface';
 import {
@@ -313,6 +334,7 @@ import {
   calculateReadReceiptLayout,
 } from '../read-receipt-layout';
 import type { IReadReceiptPosition } from '../read-receipt-layout';
+import { useReadReceipt } from './use-read-receipt';
 import { createVirtualListHeightCache } from '../virtual-list-height-cache';
 import {
   calculateViewportAnchorScrollTop,
@@ -321,6 +343,10 @@ import {
 } from '../virtual-list-scroll-anchor';
 import type { IVirtualResizeAnchorTransaction } from '../virtual-list-scroll-anchor';
 import { createLifecycleGuard } from './lifecycle-guard';
+import MessageListLoadStatus from '../component/message-list-load-status.vue';
+import MessageListPaginationStatus from '../component/message-list-pagination-status.vue';
+import MessageListView from './message-list-view.vue';
+import SpeechToTextStatus from './speech-to-text-status.vue';
 
 type IUIMessage = string | IRCKitCachedMessage;
 interface IVirtualRenderItem {
@@ -337,7 +363,21 @@ interface IVirtualResizeAnchor extends IVirtualScrollAnchor {
 }
 
 const context = ctx();
+const {
+  visible: showReadReceiptModal,
+  message: readReceiptMessage,
+  readUsers,
+  unreadUsers,
+  readCount,
+  unreadCount,
+  readLoading,
+  unreadLoading,
+  open: openReadReceiptModal,
+  close: handleCloseReadReceiptModal,
+  handleScroll: handleReadReceiptScrollData,
+} = useReadReceipt(context);
 const isReactionEnabled = context.isMessageReactionEnabled;
+const isThreadEnabled = context.store.getCommandSwitch(RCKitCommand.THREAD_MESSAGE_ENABLED);
 const canShowReactionEntry = (message: IRCKitCachedMessage): boolean => isReactionEnabled && canReactToMessage(message);
 const hoveredMessageUId = ref<string>('');
 
@@ -349,7 +389,7 @@ const selectedMessageUids = ref<string[]>([]);
 const selected = ref(true);
 const selectedMessages = computed(() => {
   if (!multiChoiceMode.value || !selectedMessageUids.value.length) return [];
-  const messagesById = new Map(messageList.value.map((message) => [message.messageUId || `${message.transactionId}`, message]));
+  const messagesById = new Map(messageList.value.map((message) => [getMessageSelectionId(message), message]));
   const messages: IRCKitCachedMessage[] = [];
   selectedMessageUids.value.forEach((id) => {
     const message = messagesById.get(id);
@@ -365,37 +405,6 @@ const exitMultiChoiceMode = (): void => {
 };
 
 defineExpose({ exitMultiChoiceMode });
-
-// #region 语音转文字状态管理
-/** 获取转换状态 */
-const getSTTStatus = (messageUId: string): 'converting' | 'success' | 'error' | undefined => sttStatusMap.value[messageUId];
-
-/** 获取转换文本 */
-const getSTTText = (messageUId: string): string => {
-  const text = sttTextMap.value[messageUId] || context.speechToTextStore.getSTTText(messageUId) || '';
-  // 如果文本为空字符串，返回空格
-  return text === '' ? $tt('message.speech.to.text.empty') : text;
-};
-
-/** 判断是否应该显示转换状态 */
-const shouldShowSTTStatus = (messageUId: string): boolean => {
-  // 如果被隐藏了，不显示
-  if (sttHiddenMap.value[messageUId]) {
-    return false;
-  }
-  const status = getSTTStatus(messageUId);
-  if (status) return true;
-  // 如果已经转换成功但状态未设置，也显示
-  const text = context.speechToTextStore.getSTTText(messageUId);
-  if (text) {
-    sttStatusMap.value[messageUId] = 'success';
-    sttTextMap.value[messageUId] = text;
-    return true;
-  }
-  return false;
-};
-
-// #endregion
 
 const weeklist: Array<keyof IRCKitLanguageEntries> = [
   'time.format.sunday',
@@ -433,6 +442,7 @@ const handleTimeFilter = (time: number): string => {
  * 若以 messageUId 优先做 key，会在回填瞬间发生 key 跳变，触发 Vue 销毁并重建整条气泡（包括内部 <img>），
  * 导致 GIF 等远端 URL 类媒体消息出现短暂白屏。因此本地消息优先用稳定的 transactionId 作为 key，
  * 收到的历史/他端消息 transactionId 为 NaN，再回退到 messageUId。
+ * 本地媒体消息使用首次任务 ID，重试和发送成功时沿用同一个 key。
  */
 const getRenderItemKey = (item: IUIMessage, index: number): string => {
   if (typeof item === 'string') {
@@ -446,11 +456,17 @@ const getRenderItemKey = (item: IUIMessage, index: number): string => {
   if (Number.isFinite(item.transactionId)) {
     return `tx-${item.transactionId}`;
   }
+  if (item.initialTaskId) return item.initialTaskId;
+  if (item.taskId) return item.messageId ? `media-${item.messageId}` : item.taskId;
   return item.messageUId || `rc-kit-${index}`;
 };
 
 let hasMoreForward = true;
 const hasMoreBackward = ref<boolean>(false);
+const isInitialMessageLoading = ref(false);
+const initialMessageLoadFailed = ref(false);
+const topPaginationStatus = ref<'idle' | 'loading' | 'failed'>('idle');
+const bottomPaginationStatus = ref<'idle' | 'loading' | 'failed'>('idle');
 
 /**
  * 根据历史消息计算渲染数据，区分不同时间段的消息
@@ -517,8 +533,11 @@ const isCurrentMessageList = (conversation: IConversationIdentifier, lifecycleTo
   && isSameConversation(conversation, opened.value)
 );
 const onDestroyUserCache = () => {
+  handleCloseReadReceiptModal();
   messageListLifecycleGuard.invalidate();
   messageListLifecycleToken = 0;
+  isInitialMessageLoading.value = false;
+  initialMessageLoadFailed.value = false;
   cancelAdjustMessageListScroll();
   cancelPaginationTimer();
   exitMultiChoiceMode();
@@ -1039,22 +1058,6 @@ const handleUserProfiles = (msg: IRCKitCachedMessage): {
   };
 };
 
-/**
- * 点击头像派发点击事件
- * @param msg
- */
-const handleIconClisk = (msg: IRCKitCachedMessage) => {
-  const profile = handleUserProfiles(msg);
-  context.emit(new RCKitEvent(RCKitEvents.CONVERSATION_ICON_CLICK, {
-    conversation: {
-      conversationType: msg.conversationType,
-      targetId: msg.targetId,
-      channelId: msg.channelId,
-    },
-    profile,
-  }), 2);
-};
-
 const unreadCountTop = ref<number>(0);
 
 let backupFirstUnreadMessageTime = 0;
@@ -1074,10 +1077,19 @@ const isSameMessage = (source: IRCKitCachedMessage, target: IRCKitCachedMessage)
   if (source.messageUId && target.messageUId) {
     return source.messageUId === target.messageUId;
   }
+  if (source.initialTaskId && source.initialTaskId === target.initialTaskId) return true;
+  if (source.taskId && source.taskId === target.taskId) return true;
   if (hasValidMessageId(source) && hasValidMessageId(target)) {
     return source.messageId === target.messageId;
   }
   return false;
+};
+
+const getMessageSelectionId = (message: IRCKitCachedMessage): string => {
+  if (message.messageUId) return message.messageUId;
+  if (hasValidTransactionId(message)) return `${message.transactionId}`;
+  if (message.messageId) return `local-${message.messageId}`;
+  return message.taskId || '';
 };
 
 const mergeMessagesByUniqueKey = (...groups: IRCKitCachedMessage[][]): IRCKitCachedMessage[] => {
@@ -1106,6 +1118,7 @@ const handleReqHistories = async (
   backward: boolean,
   isCurrent: () => boolean,
   initialBottomToken?: number,
+  onInitialLoadFailed?: () => void,
 ): Promise<IRCKitCachedMessage[]> => {
   if (!isCurrent()) return [];
   resizeAnchorController.cancel();
@@ -1161,6 +1174,8 @@ const handleReqHistories = async (
       syncScrollbarPosition();
     }
     syncBottomStateFromMetrics();
+  } else {
+    onInitialLoadFailed?.();
   }
   return messageList.value;
 };
@@ -1177,12 +1192,18 @@ const handleReqHistories = async (
  */
 const initMessageList = async () => {
   cancelPaginationTimer();
+  topPaginationStatus.value = 'idle';
+  bottomPaginationStatus.value = 'idle';
   if (!opened.value) {
     messageListLifecycleGuard.invalidate();
     messageListLifecycleToken = 0;
+    isInitialMessageLoading.value = false;
+    initialMessageLoadFailed.value = false;
     return;
   }
 
+  isInitialMessageLoading.value = true;
+  initialMessageLoadFailed.value = false;
   const lifecycleToken = messageListLifecycleGuard.capture();
   messageListLifecycleToken = lifecycleToken;
   const {
@@ -1196,26 +1217,37 @@ const initMessageList = async () => {
   firstUnreadMessageTime = 0;
   const initialBottomToken = FOCUS_ON_LATEST_MESSAGE ? beginBottomLayout() : undefined;
 
-  if (electronExtension.enable()) {
-    const { data } = await getFirstUnreadMessage(conversation);
-    if (!isCurrent()) {
-      return;
-    }
-    backupFirstUnreadMessageTime = data?.sentTime || 0;
-    if (!FOCUS_ON_LATEST_MESSAGE) {
-      firstUnreadMessageTime = backupFirstUnreadMessageTime;
-    }
-  }
-
-  const backward = !FOCUS_ON_LATEST_MESSAGE && firstUnreadMessageTime > 0;
-  if (backward) stopFollowingMessageListBottom();
   let list: IRCKitCachedMessage[];
   try {
-    list = await handleReqHistories(conversation, firstUnreadMessageTime, backward, isCurrent, initialBottomToken);
+    if (electronExtension.enable()) {
+      const { data } = await getFirstUnreadMessage(conversation);
+      if (!isCurrent()) return;
+      backupFirstUnreadMessageTime = data?.sentTime || 0;
+      if (!FOCUS_ON_LATEST_MESSAGE) {
+        firstUnreadMessageTime = backupFirstUnreadMessageTime;
+      }
+    }
+
+    const backward = !FOCUS_ON_LATEST_MESSAGE && firstUnreadMessageTime > 0;
+    if (backward) stopFollowingMessageListBottom();
+    list = await handleReqHistories(
+      conversation,
+      firstUnreadMessageTime,
+      backward,
+      isCurrent,
+      initialBottomToken,
+      () => {
+        if (isCurrent()) initialMessageLoadFailed.value = true;
+      },
+    );
+  } catch {
+    if (isCurrent()) initialMessageLoadFailed.value = true;
+    return;
   } finally {
     if (bottomLayoutToken === initialBottomToken) bottomLayoutToken = null;
+    if (isCurrent()) isInitialMessageLoading.value = false;
   }
-  if (!isCurrent()) {
+  if (!isCurrent() || initialMessageLoadFailed.value) {
     return;
   }
 
@@ -1236,6 +1268,11 @@ const initMessageList = async () => {
   } else if (!electronExtension.enable()) {
     await context.message.sendReadReceiptMessage(conversation, list);
   }
+};
+
+const retryInitialMessageLoad = (): void => {
+  if (!initialMessageLoadFailed.value || isInitialMessageLoading.value) return;
+  initMessageList();
 };
 
 // #endregion
@@ -1332,8 +1369,21 @@ const bubbleDirection = (item: IRCKitCachedMessage) => {
   }
   return 'row';
 };
+const hasQuotePreview = (item: IRCKitCachedMessage): boolean => (
+  !!item.quoteInfo || (isThreadEnabled && !!item.threadInfo?.parentId)
+);
+
+const mediaMessageTypes: string[] = [
+  MessageType.IMAGE,
+  MessageType.IMAGE_V2,
+  MessageType.SIGHT,
+  MessageType.GIF,
+];
+
+const isMediaMessage = (messageType: string): boolean => mediaMessageTypes.includes(messageType);
+
 // 根据配置修改文字和背景颜色、边框角
-const bubbleColorStyle = (item: IRCKitCachedMessage, showAvatar: boolean) => {
+const bubbleColorStyle = (item: IRCKitCachedMessage) => {
   if (!messageBubbleCfg.value) {
     return;
   }
@@ -1352,8 +1402,8 @@ const bubbleColorStyle = (item: IRCKitCachedMessage, showAvatar: boolean) => {
     backgroundColor = backgroundColorForMyself;
   }
 
-  // 只有在没有 quoteInfo 且没有 reactions 的情况下，才为图片、视频、GIF 消息设置透明背景
-  if ([MessageType.IMAGE, MessageType.SIGHT, MessageType.GIF].includes(item.messageType as any) && !item.quoteInfo && !(item.reactions?.length > 0)) {
+  // 独立展示的媒体使用透明背景，引用、父消息预览或表情回应仍使用会话配置的气泡色。
+  if (isMediaMessage(item.messageType) && !hasQuotePreview(item) && !(item.reactions?.length > 0)) {
     backgroundColor += '00';
   }
 
@@ -1366,37 +1416,8 @@ const bubbleColorStyle = (item: IRCKitCachedMessage, showAvatar: boolean) => {
 
 const bubbleStyleAlign = (item: IRCKitCachedMessage) => !!(item.messageDirection === 1 && messageBubbleCfg.value?.layout === 'left-right');
 
-const mediaMessageTypes: string[] = [
-  MessageType.IMAGE,
-  MessageType.SIGHT,
-  MessageType.GIF,
-];
-
-const isMediaMessage = (messageType: string): boolean => mediaMessageTypes.includes(messageType);
-
-const handleBubbleClick = (item: IRCKitCachedMessage) => {
-  if ([SentStatus.SENDING, SentStatus.FAILED].includes(item.sentStatus as SentStatus)) {
-    return;
-  }
-
-  switch (item.messageType) {
-    case MessageType.IMAGE:
-      context.emit(new RCKitEvent(RCKitEvents.MEDIA_MESSAGE_MODAL_EVENT, item));
-      break;
-    case MessageType.SIGHT:
-      context.audioPlayer.pause();
-      context.emit(new RCKitEvent(RCKitEvents.MEDIA_MESSAGE_MODAL_EVENT, item));
-      break;
-    case MessageType.GIF:
-      context.emit(new RCKitEvent(RCKitEvents.MEDIA_MESSAGE_MODAL_EVENT, item));
-      break;
-    case MessageType.COMBINE:
-    case MessageType.COMBINE_V2:
-      context.emit(new RCKitEvent(RCKitEvents.COMBINE_MESSAGE_MODAL_EVENT, item));
-      break;
-    default:
-      break;
-  }
+const handleQuoteInfoClick = (item: IRCKitCachedMessage): void => {
+  if (isThreadEnabled && item.threadInfo?.parentId) openThread(item);
 };
 
 // #endregion
@@ -1404,6 +1425,18 @@ const handleBubbleClick = (item: IRCKitCachedMessage) => {
 // #region 右键菜单
 const messageViewportRef = ref<HTMLElement>();
 const messageListRef = ref();
+const getRefElement = (element: Element | ComponentPublicInstance | null): HTMLElement | undefined => (
+  element instanceof HTMLElement ? element : undefined
+);
+const setMessageViewportRef = (element: Element | ComponentPublicInstance | null) => {
+  messageViewportRef.value = getRefElement(element);
+};
+const setMessageListRef = (element: Element | ComponentPublicInstance | null) => {
+  messageListRef.value = getRefElement(element);
+};
+const setMessageBoxRef = (element: Element | ComponentPublicInstance | null) => {
+  messageBoxRef.value = getRefElement(element);
+};
 const messageMenuRef = ref();
 
 const msgMenu = ref<
@@ -1611,7 +1644,7 @@ const handleMessageRightClick = async (message: IRCKitCachedMessage, e: MouseEve
 
   currentSelectMessage.value = message;
 
-  let list = context.msgMenu.getMenu(message)
+  const list = context.msgMenu.getMenu(message, true, !!getSpeechToTextStatus(message.messageUId))
     .filter((item) => (isH5.value || item.id !== RCKitMessageMenuID.REACTIONS)
       && (!isH5.value || item.id !== RCKitMessageMenuID.EDIT))
     .map((item) => ({
@@ -1620,35 +1653,6 @@ const handleMessageRightClick = async (message: IRCKitCachedMessage, e: MouseEve
       label: $tt(item.id as keyof IRCKitLanguageEntries),
       message,
     }));
-
-  // 根据转文字状态动态切换菜单项
-  if (message.messageType === MessageType.HQ_VOICE && message.messageUId) {
-    const shouldShow = shouldShowSTTStatus(message.messageUId);
-    // 查找转文字相关的菜单项索引
-    const sttIndex = list.findIndex((item) => item.id === RCKitMessageMenuID.SPEECH_TO_TEXT
-      || item.id === RCKitMessageMenuID.CANCEL_SPEECH_TO_TEXT);
-
-    if (sttIndex !== -1) {
-      // 根据状态替换菜单项
-      if (shouldShow) {
-        // 如果显示转文字状态，则显示"取消转文字"
-        list[sttIndex] = {
-          id: RCKitMessageMenuID.CANCEL_SPEECH_TO_TEXT,
-          icon: list[sttIndex].icon,
-          label: $tt(RCKitMessageMenuID.CANCEL_SPEECH_TO_TEXT as keyof IRCKitLanguageEntries),
-          message,
-        };
-      } else {
-        // 如果隐藏转文字状态，则显示"转文字"
-        list[sttIndex] = {
-          id: RCKitMessageMenuID.SPEECH_TO_TEXT,
-          icon: list[sttIndex].icon,
-          label: $tt(RCKitMessageMenuID.SPEECH_TO_TEXT as keyof IRCKitLanguageEntries),
-          message,
-        };
-      }
-    }
-  }
 
   msgMenu.value.splice(0, msgMenu.value.length, ...list);
   messageMenuStyle.display = 'block';
@@ -1737,31 +1741,19 @@ const handleMenuItemClick = async (
     case RCKitMessageMenuID.FORWARD: // 单条消息转发，直接派发事件，业务层可拦截处理
       forwarding(RCKitModalForwardingType.SINGLE, [message]);
       break;
-    case RCKitMessageMenuID.SPEECH_TO_TEXT: // 转文字
-      if (message.messageUId) {
-        // 清除隐藏状态，设置显示
-        delete sttHiddenMap.value[message.messageUId];
-        // 先检查是否已经转换过（包括内容为空的情况）
-        const hasConverted = context.speechToTextStore.hasConverted(message.messageUId);
-        if (hasConverted) {
-          // 已经转换过，直接设置为成功状态（即使内容为空）
-          const cachedText = context.speechToTextStore.getSTTText(message.messageUId) || '';
-          sttStatusMap.value[message.messageUId] = 'success';
-          sttTextMap.value[message.messageUId] = cachedText;
-        } else {
-          // 没有缓存，设置状态为转换中，触发UI展示
-          sttStatusMap.value[message.messageUId] = 'converting';
-          await context.speechToTextStore.requestForMessage(message);
-        }
-      }
+    case RCKitMessageMenuID.SPEECH_TO_TEXT:
+      await showSpeechToText(message);
       break;
-    case RCKitMessageMenuID.CANCEL_SPEECH_TO_TEXT: // 取消转文字
-      if (message.messageUId) {
-        // 设置隐藏状态，隐藏转换状态
-        sttHiddenMap.value[message.messageUId] = true;
-        delete sttStatusMap.value[message.messageUId];
-        delete sttTextMap.value[message.messageUId];
-      }
+    case RCKitMessageMenuID.CANCEL_SPEECH_TO_TEXT:
+      hideSpeechToText(message.messageUId);
+      break;
+    case RCKitMessageMenuID.CREATE_THREAD:
+      hideMsgMenu();
+      openThread(message);
+      break;
+    case RCKitMessageMenuID.OPEN_THREAD:
+      hideMsgMenu();
+      openThread(message);
       break;
     default:
       // 业务自定义菜单
@@ -1877,7 +1869,7 @@ watch(() => messageMenuStyle.display, (newDisplay) => {
   }
 });
 
-const handleResendMessage = (message: IRCKitCachedMessage, event?: MouseEvent) => {
+const handleResendMessage = (message: IRCKitCachedMessage, event?: MouseEvent | CustomEvent) => {
   if (message.sentStatus === SentStatus.FAILED) {
     hideMsgMenu();
     hideReactionPanel();
@@ -1888,7 +1880,6 @@ const handleResendMessage = (message: IRCKitCachedMessage, event?: MouseEvent) =
     && (message.sentStatus === SentStatus.SENT || message.sentStatus === SentStatus.READ)
     && context.readReceiptVersion === GroupReadReceiptVersion.V5
   ) {
-    showReadReceiptModalMessageUId.value = message.messageUId;
     // V5群聊点击查看已读未读列表（仅 v5 版本才处理）
     handleShowReadReceiptModal(message, event);
   }
@@ -1896,21 +1887,9 @@ const handleResendMessage = (message: IRCKitCachedMessage, event?: MouseEvent) =
 // #endregion
 
 // #region 已读未读弹窗
-const showReadReceiptModal = ref<boolean>(false);
-const showReadReceiptModalMessageUId = ref<string>('');
-const readReceiptMessage = ref<IRCKitCachedMessage | null>(null);
-const readUsers = ref<any[]>([]);
-const unreadUsers = ref<any[]>([]);
-const readPageToken = ref<string | undefined>(undefined);
-const unreadPageToken = ref<string | undefined>(undefined);
-const readHasMore = ref<boolean>(false);
-const unreadHasMore = ref<boolean>(false);
-const readLoading = ref<boolean>(false);
-const unreadLoading = ref<boolean>(false);
 const readReceiptPosition = reactive<IReadReceiptPosition>(
   calculateReadReceiptFallbackLayout(0, 0),
 );
-const readReceiptStatusElement = ref<HTMLElement | null>(null);
 
 const findStatusElementInMessageItem = (messageItem: HTMLElement | null): HTMLElement | null => {
   if (!messageItem) {
@@ -1936,39 +1915,12 @@ const findStatusElementInMessageItem = (messageItem: HTMLElement | null): HTMLEl
   return messageBubble?.shadowRoot?.querySelector('.rc-kit-message-sent-status') as HTMLElement | null;
 };
 
-// 说明：readCount/unreadCount 直接使用 getMessagesReadReceiptUsersByPageV5 返回的 totalCount，
-// 避免依赖 readReceiptMessage.kitReadReceiptInfo（该字段由 getMessageReadReceiptInfoV5 异步填充，
-// 存在"弹窗打开时还没回来"的时机问题，且消息对象被 onMessageStateChange 深拷贝替换后，
-// 旧引用上的 kitReadReceiptInfo 也无法再被更新到）。
-const readCount = ref<number>(0);
-const unreadCount = ref<number>(0);
-
 // 更新弹窗位置
 const updateReadReceiptPosition = (statusElement: HTMLElement | null) => {
   if (!messageListRef.value || !messageViewportRef.value) {
     return;
   }
-  if (!statusElement) {
-    // 如果元素不存在，尝试重新查找
-    if (readReceiptMessage.value?.messageUId) {
-      const messageItem = messageListRef.value?.querySelector(`.rc-kit-msg-list-item[data-message-uid="${readReceiptMessage.value.messageUId}"]`) as HTMLElement;
-      if (messageItem) {
-        const foundElement = findStatusElementInMessageItem(messageItem);
-        if (foundElement) {
-          readReceiptStatusElement.value = foundElement;
-          statusElement = foundElement;
-        } else {
-          console.warn('[ReadReceipt] status element not found during update');
-          return;
-        }
-      } else {
-        console.warn('[ReadReceipt] message item not found during update');
-        return;
-      }
-    } else {
-      return;
-    }
-  }
+  if (!statusElement) return;
 
   const rect = statusElement.getBoundingClientRect();
   const containerRect = messageViewportRef.value.getBoundingClientRect();
@@ -1982,7 +1934,7 @@ const updateReadReceiptPosition = (statusElement: HTMLElement | null) => {
   }));
 };
 
-const handleShowReadReceiptModal = async (message: IRCKitCachedMessage, event?: MouseEvent) => {
+const handleShowReadReceiptModal = async (message: IRCKitCachedMessage, event?: MouseEvent | CustomEvent) => {
   // 任何方式打开已读未读弹窗时，关闭消息菜单和表情回复面板
   hideMsgMenu();
   hideReactionPanel();
@@ -1995,23 +1947,14 @@ const handleShowReadReceiptModal = async (message: IRCKitCachedMessage, event?: 
     return;
   }
 
-  readReceiptMessage.value = message;
-  readUsers.value = [];
-  unreadUsers.value = [];
-  readPageToken.value = undefined;
-  unreadPageToken.value = undefined;
-  readHasMore.value = false;
-  unreadHasMore.value = false;
-  readCount.value = 0;
-  unreadCount.value = 0;
-
   // 计算位置（基于点击事件或消息状态图标位置）
   await nextTick(); // 确保 DOM 已更新
 
   let statusElement: HTMLElement | null = null;
 
-  if (event && event.target) {
-    const target = event.target as HTMLElement;
+  const sourceEvent = event ? getSourceMouseEvent(event) : undefined;
+  if (sourceEvent?.target) {
+    const target = sourceEvent.target as HTMLElement;
     if (target && typeof target.closest === 'function') {
       statusElement = target.closest('.rc-kit-msg-sent-status')
                       || target.closest('.rc-kit-message-sent-status');
@@ -2035,7 +1978,6 @@ const handleShowReadReceiptModal = async (message: IRCKitCachedMessage, event?: 
   }
 
   if (statusElement) {
-    readReceiptStatusElement.value = statusElement;
     updateReadReceiptPosition(statusElement);
   } else {
     console.warn('[ReadReceipt] status element not found, using default position');
@@ -2047,129 +1989,14 @@ const handleShowReadReceiptModal = async (message: IRCKitCachedMessage, event?: 
     );
   }
 
-  // 加载初始数据
-  await Promise.all([
-    loadReadUsers(message, true),
-    loadUnreadUsers(message, true),
-  ]);
-
-  showReadReceiptModal.value = true;
-};
-
-const loadReadUsers = async (message: IRCKitCachedMessage, isFirst: boolean = false) => {
-  if (readLoading.value) {
-    return;
-  }
-
-  readLoading.value = true;
-  try {
-    const conversation = {
-      conversationType: message.conversationType,
-      targetId: message.targetId,
-      channelId: message.channelId,
-    };
-    const requestedCount = 15;
-    const { code, data } = await context.message.getMessagesReadReceiptUsersByPageV5(
-      conversation,
-      message.messageUId!,
-      {
-        pageToken: readPageToken.value,
-        count: requestedCount,
-        type: 'read',
-      },
-    );
-    if (code === ErrorCode.SUCCESS && data) {
-      readUsers.value.push(...(data.users || []));
-      readPageToken.value = data.pageToken;
-      // 分页接口的 totalCount 就是已读总人数，直接用于弹窗标题，避免依赖 kitReadReceiptInfo
-      readCount.value = data.totalCount || 0;
-      // 如果返回的列表长度小于请求的 count，说明没有更多数据了
-      readHasMore.value = data.totalCount && data.totalCount > readUsers.value.length;
-    } else {
-      console.warn('[ReadReceipt] loadReadUsers: failed', { code, data });
-    }
-  } catch (e) {
-    console.warn('[ReadReceipt] loadReadUsers error:', e);
-  } finally {
-    readLoading.value = false;
-  }
-};
-
-const loadUnreadUsers = async (message: IRCKitCachedMessage, isFirst: boolean = false) => {
-  if (unreadLoading.value) {
-    return;
-  }
-
-  unreadLoading.value = true;
-  try {
-    const conversation = {
-      conversationType: message.conversationType,
-      targetId: message.targetId,
-      channelId: message.channelId,
-    };
-    const requestedCount = 15;
-    const { code, data } = await context.message.getMessagesReadReceiptUsersByPageV5(
-      conversation,
-      message.messageUId!,
-      {
-        pageToken: unreadPageToken.value,
-        count: requestedCount,
-        type: 'unread',
-      },
-    );
-
-    if (code === ErrorCode.SUCCESS && data) {
-      unreadUsers.value.push(...(data.users || []));
-      unreadPageToken.value = data.pageToken;
-      // 分页接口的 totalCount 就是未读总人数，直接用于弹窗标题，避免依赖 kitReadReceiptInfo
-      unreadCount.value = data.totalCount || 0;
-      // 如果返回的列表长度小于请求的 count，说明没有更多数据了
-      unreadHasMore.value = data.totalCount && data.totalCount > unreadUsers.value.length;
-    } else {
-      console.warn('[ReadReceipt] loadUnreadUsers: failed', { code, data });
-    }
-  } catch (e) {
-    console.warn('[ReadReceipt] loadUnreadUsers error:', e);
-  } finally {
-    unreadLoading.value = false;
-  }
-};
-
-const handleReadReceiptScroll = async (listScrollInfo: { scrollTop: number, scrollHeight: number, clientHeight: number }, type: 'read' | 'unread') => {
-  if (!readReceiptMessage.value) return;
-
-  const scrollTop = listScrollInfo.scrollTop || 0;
-  const scrollHeight = listScrollInfo.scrollHeight || 0;
-  const clientHeight = listScrollInfo.clientHeight || 0;
-
-  if (scrollHeight - scrollTop - clientHeight < 50) {
-    if (type === 'read' && readHasMore.value && !readLoading.value) {
-      await loadReadUsers(readReceiptMessage.value, false);
-    } else if (type === 'unread' && unreadHasMore.value && !unreadLoading.value) {
-      await loadUnreadUsers(readReceiptMessage.value, false);
-    }
-  }
+  await openReadReceiptModal(message);
 };
 
 // 包装函数，用于模板中的事件处理
 const onReadReceiptScroll = (event: CustomEvent) => {
   // Vue 3 中，emit 的多个参数会被包装在 CustomEvent.detail 数组中
   const [listScrollInfo, type] = event.detail as [{ scrollTop: number, scrollHeight: number, clientHeight: number }, 'read' | 'unread'];
-  handleReadReceiptScroll(listScrollInfo, type);
-};
-
-const handleCloseReadReceiptModal = () => {
-  showReadReceiptModal.value = false;
-  readReceiptMessage.value = null;
-  readUsers.value = [];
-  unreadUsers.value = [];
-  readPageToken.value = undefined;
-  unreadPageToken.value = undefined;
-  readHasMore.value = false;
-  unreadHasMore.value = false;
-  readCount.value = 0;
-  unreadCount.value = 0;
-  readReceiptStatusElement.value = null;
+  handleReadReceiptScrollData(listScrollInfo, type);
 };
 
 // 点击外部关闭弹窗
@@ -2408,7 +2235,8 @@ const handleScroll = () => {
   syncScrollbarPosition(metrics);
 
   // 在当前时间戳往前获取
-  if (scrollTop <= 200 && paginationTimer === null) {
+  if (scrollTop <= 200 && paginationTimer === null
+    && topPaginationStatus.value === 'idle' && bottomPaginationStatus.value !== 'loading') {
     if (!hasMoreForward) return;
     paginationTimerToken = lifecycleToken;
     paginationTimer = setTimeout(async () => {
@@ -2421,6 +2249,8 @@ const handleScroll = () => {
     hasMoreBackward.value
     && scrollHeight - scrollTop - clientHeight <= 200
     && paginationTimer === null
+    && bottomPaginationStatus.value === 'idle'
+    && topPaginationStatus.value !== 'loading'
   ) {
     if (!hasMoreBackward.value) return;
     paginationTimerToken = lifecycleToken;
@@ -2432,95 +2262,133 @@ const handleScroll = () => {
 
 const moreForward = async (conversation: IConversationIdentifier, lifecycleToken: number) => {
   const isCurrent = () => isCurrentMessageList(conversation, lifecycleToken);
+  let pageFetched = false;
   try {
     if (!isCurrent() || messageList.value.length === 0) return;
+    topPaginationStatus.value = 'loading';
     resizeAnchorController.cancel();
     const anchor = captureScrollAnchor();
     const { hasMore, code, list } = await context.message.reqHistories(
       conversation,
-      messageList.value[0].sentTime,
+      context.message.getHistoryPageTimestamp(conversation, messageList.value, true),
       true,
     );
     if (!isCurrent()) return;
-    if (code === ErrorCode.SUCCESS) {
-      messageList.value = [...list, ...messageList.value];
-      hasMoreForward = hasMore;
-      if (unreadCountTop.value) {
-        const count = unreadCountTop.value - list.length;
-        unreadCountTop.value = count < 0 ? 0 : count;
-      }
+    if (code !== ErrorCode.SUCCESS) {
+      topPaginationStatus.value = 'failed';
+      return;
+    }
+    pageFetched = true;
+    messageList.value = mergeMessagesByUniqueKey(list, messageList.value).sort((a, b) => a.sentTime - b.sentTime);
+    hasMoreForward = hasMore;
+    if (unreadCountTop.value) {
+      const count = unreadCountTop.value - list.length;
+      unreadCountTop.value = count < 0 ? 0 : count;
+    }
+    await refreshVirtualWindow();
+    if (!isCurrent()) return;
+    const metrics = syncScrollbarPosition();
+    if (metrics && messageListRef.value) {
+      restoreScrollAnchor(anchor);
+    }
+    // 重新计算滚动距离后再判断数据是否有超最大限制
+    if (messageList.value.length > 300) {
+      messageList.value.splice(300);
       await refreshVirtualWindow();
       if (!isCurrent()) return;
-      const metrics = syncScrollbarPosition();
-      if (metrics && messageListRef.value) {
-        restoreScrollAnchor(anchor);
-      }
-      // 重新计算滚动距离后再判断数据是否有超最大限制
-      if (messageList.value.length > 300) {
-        messageList.value.splice(300);
-        await refreshVirtualWindow();
-        if (!isCurrent()) return;
-        syncScrollbarPosition();
-        hasMoreBackward.value = true;
-      }
-      // 发送单群已读回执
-      if (conversation.conversationType === ConversationType.GROUP && electronExtension.enable() && isCurrent()) {
-        await context.message.sendReadReceiptMessage(conversation, list);
-      }
+      syncScrollbarPosition();
+      hasMoreBackward.value = true;
     }
+    // 发送单群已读回执
+    if (conversation.conversationType === ConversationType.GROUP && electronExtension.enable() && isCurrent()) {
+      await context.message.sendReadReceiptMessage(conversation, list);
+    }
+  } catch (error) {
+    if (!isCurrent()) return;
+    topPaginationStatus.value = pageFetched ? 'idle' : 'failed';
+    context.logger.warn(LogTag.A_READY_O, `older message pagination failed: ${String(error)}`);
   } finally {
+    if (isCurrent() && topPaginationStatus.value === 'loading') topPaginationStatus.value = 'idle';
     cancelPaginationTimer(lifecycleToken);
   }
 };
 
 const moreBackward = async (conversation: IConversationIdentifier, lifecycleToken: number) => {
   const isCurrent = () => isCurrentMessageList(conversation, lifecycleToken);
+  let pageFetched = false;
   try {
     if (!isCurrent() || messageList.value.length === 0) return;
+    bottomPaginationStatus.value = 'loading';
     resizeAnchorController.cancel();
     const anchor = captureScrollAnchor();
     const { hasMore, code, list } = await context.message.reqHistories(
       conversation,
-      messageList.value[messageList.value.length - 1].sentTime,
+      context.message.getHistoryPageTimestamp(conversation, messageList.value, false),
       false,
     );
     if (!isCurrent()) return;
-    if (code === 0) {
-      messageList.value = [...messageList.value, ...list];
-      hasMoreBackward.value = hasMore;
+    if (code !== ErrorCode.SUCCESS) {
+      bottomPaginationStatus.value = 'failed';
+      return;
+    }
+    pageFetched = true;
+    messageList.value = mergeMessagesByUniqueKey(messageList.value, list).sort((a, b) => a.sentTime - b.sentTime);
+    hasMoreBackward.value = hasMore;
 
-      // 如果会话还存在未读数
-      if (unreadCountBottom.value && list.length > 0) {
-        const msg = list[list.length - 1];
-        if (electronExtension.enable() && isCurrent()) {
-          // electron 平台按时间戳清理未读数
-          await context.conversation.clearUnreadCountByTimestamp(conversation, msg.sentTime);
-          if (!isCurrent()) return;
-          await context.message.sendReadReceiptMessage(conversation, list);
-        }
-        if (!electronExtension.enable() && !hasMore && isCurrent()) {
-          // Web 等拉取完所有消息才会清除未读数，时间戳没有作用
-          await context.conversation.clearUnreadCountByTimestamp(conversation, msg.sentTime);
-          if (!isCurrent()) return;
-          await context.message.sendReadReceiptMessage(conversation, list);
-        }
+    // 如果会话还存在未读数
+    if (unreadCountBottom.value && list.length > 0) {
+      const msg = list[list.length - 1];
+      if (electronExtension.enable() && isCurrent()) {
+        // electron 平台按时间戳清理未读数
+        await context.conversation.clearUnreadCountByTimestamp(conversation, msg.sentTime);
+        if (!isCurrent()) return;
+        await context.message.sendReadReceiptMessage(conversation, list);
       }
+      if (!electronExtension.enable() && !hasMore && isCurrent()) {
+        // Web 等拉取完所有消息才会清除未读数，时间戳没有作用
+        await context.conversation.clearUnreadCountByTimestamp(conversation, msg.sentTime);
+        if (!isCurrent()) return;
+        await context.message.sendReadReceiptMessage(conversation, list);
+      }
+    }
 
-      // 插入数据后等 Dom 渲染完成，重新更新滑块位置
+    // 插入数据后等 Dom 渲染完成，重新更新滑块位置
+    await refreshVirtualWindow();
+    if (!isCurrent()) return;
+    syncScrollbarPosition();
+    // 当数据超过最大渲染时，进行数据裁切。
+    if (messageList.value.length > 300) {
+      messageList.value.splice(0, messageList.value.length - 300);
       await refreshVirtualWindow();
       if (!isCurrent()) return;
       syncScrollbarPosition();
-      // 当数据超过最大渲染时，进行数据裁切。
-      if (messageList.value.length > 300) {
-        messageList.value.splice(0, messageList.value.length - 300);
-        await refreshVirtualWindow();
-        if (!isCurrent()) return;
-        syncScrollbarPosition();
-        restoreScrollAnchor(anchor);
-      }
+      restoreScrollAnchor(anchor);
     }
+  } catch (error) {
+    if (!isCurrent()) return;
+    bottomPaginationStatus.value = pageFetched ? 'idle' : 'failed';
+    context.logger.warn(LogTag.A_READY_O, `newer message pagination failed: ${String(error)}`);
   } finally {
+    if (isCurrent() && bottomPaginationStatus.value === 'loading') bottomPaginationStatus.value = 'idle';
     cancelPaginationTimer(lifecycleToken);
+  }
+};
+
+const retryMessagePagination = (direction: 'top' | 'bottom'): void => {
+  if (!opened.value || isInitialMessageLoading.value
+    || topPaginationStatus.value === 'loading' || bottomPaginationStatus.value === 'loading') return;
+  const conversation: IConversationIdentifier = {
+    conversationType: opened.value.conversationType,
+    targetId: opened.value.targetId,
+    channelId: opened.value.channelId,
+  };
+  const lifecycleToken = messageListLifecycleToken;
+  if (!isCurrentMessageList(conversation, lifecycleToken)) return;
+  cancelPaginationTimer(lifecycleToken);
+  if (direction === 'top' && topPaginationStatus.value === 'failed' && hasMoreForward) {
+    moreForward(conversation, lifecycleToken);
+  } else if (direction === 'bottom' && bottomPaginationStatus.value === 'failed' && hasMoreBackward.value) {
+    moreBackward(conversation, lifecycleToken);
   }
 };
 
@@ -2806,7 +2674,7 @@ const handleSelectMessages = () => {
 };
 
 const setMessageCheckedStatus = (message: IRCKitCachedMessage, checked: boolean) => {
-  const value = message.messageUId || `${message.transactionId}`;
+  const value = getMessageSelectionId(message);
   if (checked) {
     const index = selectedMessageUids.value.findIndex((item) => value === item);
     if (index === -1) {
@@ -2828,7 +2696,7 @@ const onDeleteMessages = async (e: MessagesDeletedEvent) => {
     if (!opened.value || !isSameConversation(target, opened.value)) return;
     // 删除和撤回都立即取消选择，包括已离开当前加载窗口的消息。
     selectedMessageUids.value = selectedMessageUids.value.filter((id) => (
-      id !== target.messageUId && (!hasValidTransactionId(target) || id !== `${target.transactionId}`)
+      id !== getMessageSelectionId(target) && (!hasValidTransactionId(target) || id !== `${target.transactionId}`)
     ));
     // 被删除的消息可能为已发送消息，或发送失败消息，不能仅根据 messageUId 进行匹配，优先判断 transactionId
     const index = messageList.value.findIndex((message) => isSameMessage(message, target));
@@ -2851,7 +2719,8 @@ const onDeleteMessages = async (e: MessagesDeletedEvent) => {
 
 const onFileUploadProgress = (e: FileUploadProgressEvent) => {
   const { message } = e.data;
-  const index = findLastIndex(messageList.value, (item) => item.transactionId === message.transactionId);
+  if (!opened.value || !isSameConversation(opened.value, message)) return;
+  const index = findLastIndex(messageList.value, (item) => isSameMessage(item, message));
   if (index === -1) return;
   messageList.value.splice(index, 1, { ...message });
 };
@@ -2882,7 +2751,12 @@ const onMessageStateChange = (e: MessageStateChangeEvent) => {
       const updatedMessage = JSON.parse(JSON.stringify(message));
 
       // 如果发送时间改变（常见于重发成功），将消息从原位置移除并插入到正确的位置
-      if (message.sentTime !== oldTime) {
+      const before = messageList.value[index - 1];
+      const after = messageList.value[index + 1];
+      const mediaOrderChanged = message.taskId && (
+        (before && before.sentTime > message.sentTime) || (after && after.sentTime < message.sentTime)
+      );
+      if (message.sentTime !== oldTime || mediaOrderChanged) {
         messageList.value.splice(index, 1);
         const insertIndex = findLastIndex(messageList.value, (item) => item.sentTime <= message.sentTime);
         messageList.value.splice(insertIndex + 1, 0, updatedMessage);
@@ -2899,10 +2773,27 @@ const onMessageStateChange = (e: MessageStateChangeEvent) => {
   }
 };
 
-// 处理文本消息中邮箱和链接点击
-const handleLinkClick = (data: CustomEvent) => {
-  context.emit(new RCKitEvent(RCKitEvents.MESSAGE_LINK_CLICK, data.detail[0]));
+const onMessageReadReceiptInfoV5Change = (event: MessageReadReceiptInfoV5ChangeEvent): void => {
+  const conversation = opened.value;
+  if (!conversation) return;
+  event.data.forEach((info) => {
+    const { identifier } = info;
+    if (identifier.conversationType !== conversation.conversationType
+      || identifier.targetId !== conversation.targetId
+      || (identifier.channelId || '') !== (conversation.channelId || '')) return;
+    const index = messageList.value.findIndex((message) => message.messageUId === info.messageUId);
+    if (index < 0) return;
+    const message = messageList.value[index] as IRCKitCachedMessage;
+    messageList.value.splice(index, 1, { ...message, kitReadReceiptInfo: info });
+  });
 };
+
+const isH5ThreadDetailOpen = (): boolean => (
+  isH5.value
+  && !!opened.value
+  && !!openedThread.value
+  && isSameConversation(opened.value, openedThread.value.conversation)
+);
 
 /**
  * 处理收到新消息
@@ -2915,6 +2806,10 @@ const onRecvNewMessages = async (e: RecvNewMessagesEvent) => {
     targetId: opened.value.targetId,
     channelId: opened.value.channelId,
   };
+  const preserveMainListScroll = isH5ThreadDetailOpen();
+  if (preserveMainListScroll && e.data.some((item) => isSameConversation(conversation, item))) {
+    hasMoreBackward.value = true;
+  }
   const msgList: IRCKitCachedMessage[] = [];
   e.data.forEach(async (item) => {
     if (!isSameConversation(conversation, item)) {
@@ -2930,16 +2825,24 @@ const onRecvNewMessages = async (e: RecvNewMessagesEvent) => {
   });
 
   if (!msgList.length) return;
+  const scrollAnchor = preserveMainListScroll ? captureScrollAnchor() : null;
 
   // Keep receiving while a previous image is growing, unless the user left
   // the bottom. Being merely within the bottom area must not force a scroll.
-  if (!shouldFollowMessageListBottom() && !wasMessageListStrictlyAtBottom()) {
+  if (!preserveMainListScroll && !shouldFollowMessageListBottom() && !wasMessageListStrictlyAtBottom()) {
     hasMoreBackward.value = true;
     return;
   }
-  messageList.value = mergeMessagesByUniqueKey(messageList.value, msgList);
+  messageList.value = mergeMessagesByUniqueKey(messageList.value, msgList).sort((a, b) => a.sentTime - b.sentTime);
 
-  await setScroll2bottom();
+  if (preserveMainListScroll) {
+    await refreshVirtualWindow();
+    if (isH5ThreadDetailOpen() && opened.value && isSameConversation(conversation, opened.value)) {
+      restoreScrollAnchor(scrollAnchor);
+    }
+  } else {
+    await setScroll2bottom();
+  }
   const { length } = msgList;
   // 清除会话未读数以及发送消息回执
   // 因为会话有定时 20ms 后更新会话，会出现多端未读数同步时机会早于会话更新时机，导致会话未读数一直累加
@@ -2960,6 +2863,34 @@ const onInsertNewMessages = async (e: InsertNewMessagesEvent) => {
   if (!conversation) {
     return;
   }
+  let messages = e.data.filter((item) => isSameConversation(conversation, item));
+  if (isH5ThreadDetailOpen()) {
+    if (!messages.length) return;
+    // H5 话题详情覆盖主列表时，合并数据但保留浮层打开前的主列表位置。
+    const scrollAnchor = captureScrollAnchor();
+    hasMoreBackward.value = true;
+    messageList.value = mergeMessagesByUniqueKey(messageList.value, messages).sort((a, b) => a.sentTime - b.sentTime);
+    if (messageList.value.length > 300) {
+      messageList.value.splice(0, messageList.value.length - 300);
+    }
+    await refreshVirtualWindow();
+    if (isH5ThreadDetailOpen() && opened.value && isSameConversation(conversation, opened.value)) {
+      restoreScrollAnchor(scrollAnchor);
+    }
+    return;
+  }
+  const visibleThreadReplies = messages.filter((item) => (
+    !!item.threadInfo?.parentId && item.threadInfo.hideInConversation !== true
+  ));
+  // 话题详情发送的可见回复会同步到主列表，沿用收消息的吸底判断，避免发送操作打断主列表的历史浏览位置。
+  if (visibleThreadReplies.length && !shouldFollowMessageListBottom() && !wasMessageListStrictlyAtBottom()) {
+    // 新回复已进入共享缓存，等用户回到底部时由向后分页加载。
+    hasMoreBackward.value = true;
+    const threadReplySet = new Set(visibleThreadReplies);
+    messages = messages.filter((item) => !threadReplySet.has(item));
+  }
+  if (!messages.length) return;
+
   // 还有历史消息直接请求最新时间点的消息，其他数据抛弃
   if (hasMoreBackward.value) {
     const { code, list, hasMore } = await context.message.reqHistories({
@@ -2978,15 +2909,13 @@ const onInsertNewMessages = async (e: InsertNewMessagesEvent) => {
     }
     return;
   }
-  e.data.forEach(async (item) => {
-    if (isSameConversation(conversation, item)) {
-      messageList.value = mergeMessagesByUniqueKey(messageList.value, [item]);
-      if (messageList.value.length > 300) {
-        messageList.value.splice(0, messageList.value.length - 300);
-      }
-      // 添加数据后，滚到底部
-      await setScroll2bottom();
+  messages.forEach(async (item) => {
+    messageList.value = mergeMessagesByUniqueKey(messageList.value, [item]).sort((a, b) => a.sentTime - b.sentTime);
+    if (messageList.value.length > 300) {
+      messageList.value.splice(0, messageList.value.length - 300);
     }
+    // 添加数据后，滚到底部
+    await setScroll2bottom();
   });
 };
 
@@ -2995,6 +2924,7 @@ const onInsertNewMessages = async (e: InsertNewMessagesEvent) => {
  * @param e
  */
 const onSelectedChanged = (e: ConversationSelectedEvent) => {
+  handleCloseReadReceiptModal();
   editSwitchGeneration += 1;
   syncActiveEdit();
   exitMultiChoiceMode();
@@ -3153,6 +3083,7 @@ onMounted(async () => {
   context.addEventListener(InnerEvent.INSERT_NEW_MESSAGES, onInsertNewMessages);
   context.addEventListener(RCKitEvents.MESSAGES_DELETED, onDeleteMessages);
   context.addEventListener(InnerEvent.MESSAGE_STATE_CHANGE, onMessageStateChange);
+  context.addEventListener(InnerEvent.MESSAGE_READ_RECEIPT_INFO_V5_CHANGE, onMessageReadReceiptInfoV5Change);
   context.addEventListener(InnerEvent.FILE_UPLOAD_PROGRESS, onFileUploadProgress);
   context.addEventListener(InnerEvent.ADJUST_MESSAGE_LIST_SCROLL, handleAdjustMessageListScroll);
   initMessageList();
@@ -3183,6 +3114,7 @@ onUnmounted(() => {
   context.removeEventListener(InnerEvent.INSERT_NEW_MESSAGES, onInsertNewMessages);
   context.removeEventListener(RCKitEvents.MESSAGES_DELETED, onDeleteMessages);
   context.removeEventListener(InnerEvent.MESSAGE_STATE_CHANGE, onMessageStateChange);
+  context.removeEventListener(InnerEvent.MESSAGE_READ_RECEIPT_INFO_V5_CHANGE, onMessageReadReceiptInfoV5Change);
   context.removeEventListener(InnerEvent.FILE_UPLOAD_PROGRESS, onFileUploadProgress);
   context.removeEventListener(InnerEvent.ADJUST_MESSAGE_LIST_SCROLL, handleAdjustMessageListScroll);
   window.removeEventListener('click', hideMsgMenu);
@@ -3195,6 +3127,10 @@ onUnmounted(() => {
 </script>
 
 <style>
+@import '../styles/message-list-load-status.css';
+@import '../styles/message-edit-status.css';
+@import '../styles/speech-to-text.css';
+
 p {
   margin: 0;
 }
@@ -3292,89 +3228,6 @@ ul,li {
   }
 }
 
-/* 语音转文字状态样式 */
-.rc-kit-stt-status {
-  padding: 9px;
-  font-size: 14px;
-  line-height: 18px;
-  word-break: break-word;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  border-radius: 8px;
-  background: #E3E7EF;
-}
-
-.rc-kit-stt-status-right {
-  align-items: flex-end;
-  border-radius: 8px;
-}
-
-.rc-kit-stt-converting {
-  display: flex;
-  align-items: center;
-}
-
-.rc-kit-stt-loading {
-  display: block;
-  font-size: 0;
-  color: #000;
-  width: 54px;
-}
-
-.rc-kit-stt-loading .rc-kit-stt-loading-dot {
-  display: inline-block;
-  float: none;
-  background-color: currentColor;
-  border: 0 solid currentColor;
-  width: 6px;
-  height: 6px;
-  margin: 4px;
-  border-radius: 100%;
-  animation: ball-pulse 1s ease infinite;
-}
-
-.rc-kit-stt-loading .rc-kit-stt-loading-dot:nth-child(1) {
-  animation-delay: -200ms;
-}
-
-.rc-kit-stt-loading .rc-kit-stt-loading-dot:nth-child(2) {
-  animation-delay: -100ms;
-}
-
-.rc-kit-stt-loading .rc-kit-stt-loading-dot:nth-child(3) {
-  animation-delay: 0ms;
-}
-
-@keyframes ball-pulse {
-  0%, 80%, 100% {
-    transform: scale(0);
-    opacity: 0.5;
-  }
-  40% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-.rc-kit-stt-error {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.rc-kit-stt-error-text {
-  color: #1D2129;
-}
-
-.rc-kit-stt-success {
-  color: #333333;
-  min-height: 18px;
-  line-height: 18px;
-  white-space: pre-wrap;
-  display: block;
-}
-
 .rc-message-list-menu {
   position: absolute;
   top: 0;
@@ -3456,6 +3309,29 @@ ul,li {
   border-color: #16D258;
 }
 
+.rc-kit-thread-reply-count {
+  display: block;
+  width: max-content;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #0047FF;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.rc-kit-thread-reply-count-standalone {
+  margin-top: 4px;
+}
+
+.rc-kit-msg-bubble-wrapper-thread-root {
+  position: relative;
+  padding-bottom: 24px;
+}
+
 .rc-kit-select {
   position: absolute;
   top: 150px;
@@ -3467,29 +3343,6 @@ ul,li {
 
 .rc-kit-edit-status-anchor { width: 0; align-self: flex-start; margin-top: 4px; }
 .rc-kit-edit-feedback { position: relative; width: max-content; }
-.rc-kit-edit-status {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: max-content;
-  white-space: nowrap;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  color: #0047FF;
-  background: transparent;
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 20px;
-  text-align: start;
-}
-.rc-kit-edit-status img { display: block; flex: 0 0 12px; width: 12px; height: 12px; }
-.rc-kit-edit-status.edit-retry { color: #FF5A50; }
-.edit-retry { cursor: pointer; }
-.edit-retry:focus-visible { outline: 2px solid #0047FF; outline-offset: 2px; }
-.rc-kit-edit-status:disabled { cursor: default; opacity: .5; }
-.edit-spinner { animation: edit-spin 1s linear infinite; }
-@keyframes edit-spin { to { transform: rotate(360deg); } }
 .rc-reaction-panel {
   position: absolute;
   z-index: 3;

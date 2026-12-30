@@ -166,6 +166,7 @@ const timeController = (time: number) => {
 const handleBubbleClick = (item: ICombinedMessage) => {
   switch (item.objectName) {
     case MessageType.IMAGE:
+    case MessageType.IMAGE_V2:
     case MessageType.SIGHT: {
       // TODO：后续修复，看是否有必要补全缺失数据
       const msg: IRCKitCachedMessage = {
@@ -277,13 +278,10 @@ const loadRemoteContent = async () => {
 };
 
 const _onDeleteMessages = (e: MessagesDeletedEvent) => {
-  e.data.forEach((item) => {
-    const { recallMsg } = item;
-    if (recallMsg && recallMsg.content.messageUId === props.messageUid) {
-      context.alert('alert.message-deleted');
-      emit('cancel');
-    }
-  });
+  const { messageUid } = props;
+  if (!messageUid || !e.data.some(({ target }) => target.messageUId === messageUid)) return;
+  emit('cancel');
+  context.alert('alert.message-deleted');
 };
 
 onMounted(() => {

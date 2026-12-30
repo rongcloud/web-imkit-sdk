@@ -1,17 +1,14 @@
 import {
-  BaseMessage, ErrorCode, FileType, IAReceivedMessage, IConversationOption,
-  ISendMessageOptions, MessageType, createUploadTask, sendMessage, UploadTask, IUploadInfo, stopUploadTask,
+  BaseMessage, ErrorCode, IAReceivedMessage, IConversationOption, ISendMessageOptions, sendMessage,
 } from '@rongcloud/imlib-next';
 import {
-  ConversationType, GroupReadReceiptVersion, isObject, SentStatus,
+  ConversationType, GroupReadReceiptVersion, isObject,
 } from '@rongcloud/engine';
-import { InnerEvent } from '@lib/core/EventDefined';
 import { IRCKitUserCacheSession, RCKitContext } from '@lib/core/RCKitContext';
 import { InnerErrorCode } from '@lib/enums/RCKitCode';
 import { cloneByJSON } from '@lib/helper/clone';
 import { IRCKitCachedMessage } from './MessageDataModule';
 import { RCKitModule } from './RCKitModule';
-import { RCKitEvent } from '../core/RCKitEvent';
 import { LogTag } from '../enums/LogTag';
 
 type Task<T, D> = {
@@ -274,7 +271,7 @@ export class MessageSendQueue extends BaseQueue<MessageSendQueueTask, IAReceived
           options?.onSendBefore?.(msg);
         }
       },
-      pushConfig: this.ctx.store.getPushConfig(message),
+      pushConfig: this.ctx.store.getPushConfig(message) ?? options?.pushConfig,
       quoteInfo,
     };
 
@@ -299,109 +296,6 @@ export class MessageSendQueue extends BaseQueue<MessageSendQueueTask, IAReceived
 
   // 发送动作不可取消
   protected _try2CancelExecutingTask(transactionId: number): boolean {
-    return false;
-  }
-}
-
-type FileUploadQueueTask = {
-  message: IRCKitCachedMessage,
-  transactionId: number,
-  session: IRCKitUserCacheSession,
-}
-
-/**
- * 文件上传队列
- */
-export class FileUploadQueue extends BaseQueue<FileUploadQueueTask, { message: IRCKitCachedMessage, httpUrl?: string }> {
-  protected _tag: string = 'FileUploadQueue';
-
-  private _clients: Map<number, UploadTask> = new Map();
-
-  private _getFileType(messageType: string): FileType {
-    switch (messageType) {
-      case MessageType.IMAGE:
-      case MessageType.GIF:
-        return FileType.IMAGE;
-      case MessageType.SIGHT:
-        return FileType.SIGHT;
-      case MessageType.COMBINE:
-        return FileType.COMBINE_HTML;
-      default:
-        return FileType.FILE;
-    }
-  }
-
-  protected async _handle(task: FileUploadQueueTask) {
-    const { message, transactionId } = task;
-    const file = message.file!;
-    const fileType = this._getFileType(message.messageType);
-    const uploadInfo: IUploadInfo = {
-      file,
-      fileType,
-      onProgress: (loaded: number, total: number) => {
-        if (!this._isCurrentTask(task)) {
-          return;
-        }
-        this.logger.debug(LogTag.L_UPLOAD_FILE_O, `name: ${file.name}, progress: ${loaded}/${total}`);
-        const progress = Math.floor(loaded * 100 / total);
-        message.progress = progress;
-        // 派发进度事件
-        this.ctx.dispatch(new RCKitEvent(InnerEvent.FILE_UPLOAD_PROGRESS, { progress, message }));
-      },
-    };
-    const traceId = this.logger.createTraceId();
-    this.logger.info(LogTag.L_UPLOAD_FILE_T, `name: ${file.name}, size: ${file.size}`, traceId);
-
-    const res = await createUploadTask(uploadInfo);
-    if (!this._isCurrentTask(task)) {
-      if (res.code === ErrorCode.SUCCESS && res.data) {
-        await stopUploadTask(res.data.id);
-      }
-      return { code: InnerErrorCode.TASK_CANCEL, data: { message } };
-    }
-
-    if (res.code !== ErrorCode.SUCCESS) {
-      // 上传失败
-      this.logger.warn(LogTag.L_UPLOAD_FILE_R, `code: ${res.code}`, traceId);
-      return { code: res.code, data: { message } };
-    }
-
-    const client = res.data!;
-    this._clients.set(transactionId, client);
-
-    try {
-      const { code, data } = await client.awaitResult();
-      if (!this._isCurrentTask(task)) {
-        return { code: InnerErrorCode.TASK_CANCEL, data: { message } };
-      }
-      if (code !== ErrorCode.SUCCESS) {
-        this.logger.warn(LogTag.L_UPLOAD_FILE_R, `code: ${code}`, traceId);
-        // 更新消息状态
-        message.progress = -1;
-        message.sentStatus = SentStatus.FAILED;
-        this.ctx.dispatch(new RCKitEvent(InnerEvent.MESSAGE_STATE_CHANGE, [message]));
-        return { code, data: { message } };
-      }
-      this.logger.info(LogTag.L_UPLOAD_FILE_R, 'success', traceId);
-      return { code, data: { message, httpUrl: data!.downloadUrl } };
-    } finally {
-      if (this._clients.get(transactionId) === client) {
-        this._clients.delete(transactionId);
-      }
-    }
-  }
-
-  protected _getCancelResult(task: FileUploadQueueTask) {
-    return { message: task.message };
-  }
-
-  protected _try2CancelExecutingTask(transactionId: number): boolean {
-    const client = this._clients.get(transactionId);
-    if (client) {
-      stopUploadTask(client.id);
-      this._clients.delete(transactionId);
-      return true;
-    }
     return false;
   }
 }

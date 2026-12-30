@@ -32,7 +32,9 @@ export type { IRCKitUserProfile, IRCKitUserOnlineStatus } from './modules/appdat
 export type { IRCKitSystemProfile } from './modules/appdata/SystemCache';
 export type { IRCKitCachedConversation } from './modules/conversation/IRCKitCachedConversation';
 export { RCKitMentionedType } from './modules/conversation/RCKitMenthionedType';
-export type { IRCKitCachedMessage, IRCKitMessageReaction, IRCKitQuoteInfo } from './modules/MessageDataModule';
+export type {
+  IRCKitCachedMessage, IRCKitMessageReaction, IRCKitQuoteInfo, IRCKitThreadInfo,
+} from './modules/MessageDataModule';
 export { RCKIT_COMMIT_VERSION, RCKIT_VERSION } from './constants';
 export {
   type IRCKitRegisterMessageTypeOpts,
@@ -54,7 +56,8 @@ export { RCKitEvents, RCKitModalBtnType, RCKitModalForwardingType } from './core
 export type {
   DeleteMessageModalEvent, BeforeSystemConversationOpenEvent, IRCKitModalDeleteMessage, IRCKitModalDeleteMessageResult,
   IRCKitModalForwardingResult, IRCKitConversationExtensionClick, IRCKitConversationMenuItemClick,
-  IRCKitInputMenuItemClick, IRCKitConversationIconClick, IRCKitDeleteMessageData, IRCKitMessageMenuItemClick, IRCKitMessageLinkClick,
+  IRCKitInputMenuItemClick, IRCKitConversationIconClick,
+  IRCKitDeleteMessageData, IRCKitMessageMenuItemClick, IRCKitMessageLinkClick,
   InputTextareaEventData, InputTextareaFocusEvent, InputTextareaBlurEvent, InputTextareaChangeEvent,
   BeforeSendMessageEventData, BeforeSendMessageEvent,
 } from './core/EventDefined';

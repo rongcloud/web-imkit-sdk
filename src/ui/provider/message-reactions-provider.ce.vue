@@ -37,9 +37,10 @@ const getReactionUsersKey = () => {
   if (!showUsers || !props.reactions.length) {
     return '';
   }
-  return props.reactions
+  const messageKey = props.message.messageUId || props.message.transactionId;
+  return `${messageKey}|${props.reactions
     .map((reaction) => `${reaction.reactionId}:${reaction.users.join(',')}`)
-    .join('|');
+    .join('|')}`;
 };
 
 const updateReactUsers = async () => {
@@ -52,7 +53,9 @@ const updateReactUsers = async () => {
 
   const userIds: Set<string> = new Set();
   reactions.forEach((item) => {
-    item.users.forEach((id) => userIds.add(id));
+    item.users.forEach((id) => {
+      if (id) userIds.add(id);
+    });
   });
   if (!userIds.size) {
     reactUsers.clear();
@@ -70,7 +73,7 @@ const updateReactUsers = async () => {
   const profilesById = new Map(profiles.map((profile) => [profile.userId, profile]));
   reactUsers.clear();
   reactions.forEach((reaction) => {
-    const usernames: string[] = reaction.users.map((id) => {
+    const usernames: string[] = reaction.users.filter(Boolean).map((id) => {
       const profile = profilesById.get(id);
       // 群成员在打开会话时统一加载，此处复用索引，避免每个 reaction 组件重复遍历或请求全量成员。
       return groupId && id !== context.userId

@@ -1,4 +1,6 @@
 const deepCopy = (target: any): Object => {
+  // File 的内容和标准元数据是只读的。保留文件对象，避免事件克隆后丢失文件内容。
+  if (typeof File !== 'undefined' && target instanceof File) return target;
   // 定义一个变量
   let result: any;
   // 如果当前需要深拷贝的是一个对象的话

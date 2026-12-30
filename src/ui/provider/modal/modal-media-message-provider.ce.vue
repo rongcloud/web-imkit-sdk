@@ -26,7 +26,7 @@
             </div>
           </div>
         </div>
-        <div v-if="props.messageType === MessageType.IMAGE || props.messageType === MessageType.GIF"
+        <div v-if="isImagePreview"
           class="media-message-box"
           ref="boxRef"
           :class="{'self-start': selfStart}"
@@ -36,8 +36,9 @@
               <path d="M512 1024c-282.7776 0-512-229.2224-512-512s229.2224-512 512-512 512 229.2224 512 512-229.2224 512-512 512z m0-921.6c-225.8944 0-409.6 183.7056-409.6 409.6s183.7056 409.6 409.6 409.6 409.6-183.7056 409.6-409.6-183.7056-409.6-409.6-409.6z" fill="#ffffff" opacity="0.3"></path>
               <path d="M512 1024C229.2224 1024 0 794.7776 0 512c0-28.2624 22.9376-51.2 51.2-51.2s51.2 22.9376 51.2 51.2c0 225.8944 183.7056 409.6 409.6 409.6s409.6-183.7056 409.6-409.6c0-225.8944-183.7056-409.6-409.6-409.6-28.2624 0-51.2-22.9376-51.2-51.2s22.9376-51.2 51.2-51.2c282.7776 0 512 229.2224 512 512s-229.2224 512-512 512z" fill="#ffffff"></path>
             </svg>
-            <img v-show="!isLoading" style="width: 100%;" ref="imgRef" @click="(e: Event) => e.stopPropagation()"
-              :src="mediaUrl" @load="handleLoad" @error="handleError" alt="image">
+            <img v-show="!isLoading" ref="imgRef" :class="{ 'is-fallback': loadFailed }" @click.stop
+              :src="loadFailed ? imageLoadFailedUrl : mediaUrl" :alt="loadFailed ? imageLoadFailedText : 'Image'"
+              @load="handleLoad" @error="handleError">
           </div>
         </div>
         <div class="media-message-box" ref="boxRef" v-if="props.messageType === MessageType.SIGHT"
@@ -58,13 +59,13 @@
 </template>
 <script setup lang="ts">
 import {
-  nextTick, ref, onMounted, onUnmounted,
+  computed, nextTick, ref, onMounted, onUnmounted,
 } from 'vue';
 import { MessageType } from '@rongcloud/engine';
 import { RCKitEvents, MessagesDeletedEvent } from '@lib/core/EventDefined';
-import { IMAGE_FAILED } from '@lib/assets/index';
 import { getAuthorizedDownloadUrl } from '@lib/helper/download';
 import { isMobileDevice } from '@lib/helper';
+import { imageLoadFailedText, imageLoadFailedUrl } from '@lib/ui/image-load-failed';
 import { ctx } from '../context';
 import {
   MODAL_CLOSE_ICON, MODAL_DOWNLOAD_ICON, MODAL_UP_ICON, MODAL_UP_HOVER_ICON, MODAL_DOWN_ICON, MODAL_DOWN_HOVER_ICON, MODAL_DOWNLOAD_HOVER_ICON, MODAL_CLOSE_HOVER_ICON,
@@ -82,6 +83,8 @@ const props = defineProps<{
   content: string
 }>();
 
+const imageTypes: string[] = [MessageType.IMAGE, MessageType.IMAGE_V2, MessageType.GIF];
+const isImagePreview = computed(() => imageTypes.includes(props.messageType));
 const context = ctx();
 
 const handleCancel = (e: MouseEvent) => {
@@ -139,25 +142,19 @@ const handleFileDownload = () => {
 };
 
 const isLoading = ref(true);
+const loadFailed = ref(false);
 const mediaUrl = ref<string>();
 
 const _onDeleteMessages = (e: MessagesDeletedEvent) => {
-  e.data.forEach((item) => {
-    const { recallMsg } = item;
-    if (recallMsg && recallMsg.content.messageUId === props.messageUid) {
-      context.alert('alert.message-deleted');
-      emit('cancel');
-    }
-  });
+  const { messageUid } = props;
+  if (!messageUid || !e.data.some(({ target }) => target.messageUId === messageUid)) return;
+  emit('cancel');
+  context.alert('alert.message-deleted');
 };
 
 const handleError = () => {
   isLoading.value = false;
-  mediaUrl.value = IMAGE_FAILED;
-  if (imgRef.value) {
-    imgRef.value.style.width = '100px';
-    imgRef.value.style.height = '100px';
-  }
+  loadFailed.value = true;
 };
 
 const handleLoad = () => {
@@ -170,12 +167,12 @@ let destroyed = false;
 onMounted(async () => {
   window.addEventListener('resize', handleViewportResize);
   ctx().addEventListener(RCKitEvents.MESSAGES_DELETED, _onDeleteMessages);
-  const url = await getAuthorizedDownloadUrl(props.url);
+  const url = await getAuthorizedDownloadUrl(props.url).catch(() => undefined);
   if (destroyed) {
     return;
   }
   if (!url) {
-    if (props.messageType === MessageType.IMAGE || props.messageType === MessageType.GIF) {
+    if (isImagePreview.value) {
       handleError();
     }
     return;
@@ -238,6 +235,15 @@ p {
   display: flex;
   justify-content: center;
   z-index: 1;
+  max-width: 100%;
+}
+
+.media-message > img {
+  width: 100%;
+}
+
+.media-message > img.is-fallback {
+  width: 240px;
   max-width: 100%;
 }
 

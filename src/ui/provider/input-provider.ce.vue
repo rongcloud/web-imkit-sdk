@@ -18,28 +18,38 @@
         @mouseenter="hoveredButtonId = item.id"
         @mouseleave="hoveredButtonId = null"
         @click.stop="handleMenuClick(item, $event)">
+      <label
+        v-if="isThreadMode"
+        class="rc-thread-input-option"
+        :class="{ 'is-disabled': isQuotedReplyHiddenInConversation }">
+        <input
+          v-model="showInConversationValue"
+          type="checkbox"
+          :disabled="isQuotedReplyHiddenInConversation">
+        <span>{{ $tt('thread.input.show-in-conversation') }}</span>
+      </label>
     </div>
 
     <!-- 输入框容器（包裹输入框、发送按钮和引用消息） -->
     <div class="rc-input-wrapper" ref="main">
       <!-- 引用消息条 -->
-      <component :is="replyPreviewBarTag" class="replay-bar" v-if="replyBarProps"
-        :username="replyBarProps.username"
-        :message="replyBarProps.message"
-        :preview-text="replyBarProps.previewText"
-        :thumbnail="replyBarProps.thumbnail"
-        :cancel="replyBarProps.cancel">
+      <component :is="replyPreviewBarTag" class="replay-bar" v-if="activeReplyBarProps"
+        :username="activeReplyBarProps.username"
+        :message="activeReplyBarProps.message"
+        :preview-text="activeReplyBarProps.previewText"
+        :thumbnail="activeReplyBarProps.thumbnail || replyImageV2Thumbnail"
+        :cancel="activeReplyBarProps.cancel">
       ></component>
 
       <!-- 输入框和发送按钮容器 -->
       <div class="rc-input-inner-wrapper">
         <!-- 输入框 -->
         <div class="input-text-container" ref="inputContainer">
-          <textarea ref="textarea" class="textarea" :placeholder="isH5 ? '' : placeholder"
+          <textarea ref="textarea" class="textarea" :placeholder="isH5 && !isThreadMode ? '' : placeholder"
             id="textarea"
             name="textarea"
             :enterkeyhint="isH5 ? 'send' : undefined"
-            @keyup="onKeyUp" @keydown="handleKeyDown"
+            @keyup="handleKeyUp" @keydown="handleKeyDown"
             @focus="handleTextareaFocus" @blur="handleTextareaBlur"
             @input="handleInputWrapper($event as InputEvent)"></textarea>
           <!-- 用于动态计算调整 textarea 宽高 -->
@@ -58,8 +68,11 @@
       </div>
       <!-- 二级菜单 -->
       <div class="secondary-menu" ref="secondarDOM" v-show="secondaryVisible" @click.stop>
-        <div v-for="item in secondaryMenu" :key="item.id" class="secondary-menu-item" @click="handleMenuClick(item, $event)">
-            <img :src="item.icon" alt="Icon"><span>{{ item.label }}</span>
+        <div v-for="item in secondaryMenu" :key="item.id" class="secondary-menu-item"
+          @mouseenter="hoveredSecondaryMenuItemId = item.id"
+          @mouseleave="hoveredSecondaryMenuItemId = null"
+          @click="handleMenuClick(item, $event)">
+            <img :src="getSecondaryMenuIcon(item)" alt="Icon"><span>{{ item.label }}</span>
         </div>
       </div>
     </div>
@@ -70,29 +83,36 @@
 import {
   computed, onMounted, onBeforeUnmount, ref, watch, nextTick,
 } from 'vue';
+import { ConversationType, getAppSettings, MessageType } from '@rongcloud/imlib-next';
 import { RCKitCommand } from '@lib/enums/RCKitCommand';
 import {
   ConversationSelectedEvent, RCKitEvents, InnerEvent, SetTextareaValueEvent, MessagesDeletedEvent, MessageStateChangeEvent,
+  IRCKitInputMenuItemClick,
 } from '@lib/core/EventDefined';
 import { StatisticKey } from '@lib/modules/Statistic';
 import { isMobileDevice, isSameConversation } from '@lib/helper';
+import { getAuthorizedDownloadUrl } from '@lib/helper/download';
+import { getImageV2Resource, getImageV2ResourceUrl, IMAGE_V2_THUMBNAIL_ORDER } from '@lib/helper/image-v2';
 import { getSuccessfulEditTimestamp } from '@lib/modules/message-editing';
+import { imageLoadFailedUrl } from '@lib/ui/image-load-failed';
 import { RCKitEvent } from '../../core/RCKitEvent';
 import { IRCKitCachedConversation } from '../../modules/conversation/IRCKitCachedConversation';
+import type { IRCKitCachedMessage, IRCKitMessageSendContext } from '../../modules/MessageDataModule';
 import { IRCKitInputMenuItem, RCKitInputMenuID } from '../../modules/InputModule';
-import { $t } from '../i18n-vue';
+import { $t, $tt } from '../i18n-vue';
 import {
-  ctx, replyMessage, replyBarProps, selectedGroupMembers, textarea, openedConversation,
-  getOverrideAbleComponentTag,
+  ctx, replyMessage, replyBarProps, selectedGroupMembers, textarea as contextTextarea, openedConversation,
+  getOverrideAbleComponentTag, getGroupMemberDisplayName, getMessageDesc,
+  shouldShowDeletedReplyAlert,
 } from './context';
 import {
   IRCKitReplyPreviewBarComponentProps, OverrideAbleComponentTagInner,
 } from '../override-able';
 import { IRCKitLanguageEntries } from '../../languages';
 import {
-  hidePrompt, pickFiles, showAtList, showEmoji, insertChatEmoji, sendImageEmoji,
+  hidePrompt, pickFiles, insertChatEmoji, sendImageEmoji, createInputHelperState,
   onKeyDown, handleEnterOnKeyDown, onKeyUp, onPaste, handleInput, handleAtAll, addMentionedUser, clearMentionedInfo,
-  resetTextareaValue, resizeTextarea, sendText, secondaryVisible, adjustMessageListScroll,
+  resetTextareaValue, resizeTextarea, sendText, adjustMessageListScroll,
 } from './input-helper';
 import { INPUT_ICON_SEND_ICON, INPUT_ICON_SEND_ACTIVE_ICON } from '../../assets';
 
@@ -101,10 +121,86 @@ const replyPreviewBarTag = getOverrideAbleComponentTag(OverrideAbleComponentTagI
 
 // at all 功能开关
 const atAll = context.store.getCommandSwitch(RCKitCommand.AT_ALL);
+const inputHelperState = createInputHelperState();
+const {
+  showAtList, showEmoji, secondaryVisible,
+} = inputHelperState;
 
-const props = defineProps<{
+type ClearThreadReply = () => void;
+interface IInputProviderProps {
   conversation: IRCKitCachedConversation;
-}>();
+  mode?: 'conversation' | 'thread';
+  threadContext?: {
+    parentId: string;
+    requestId?: number;
+    replyMessage?: IRCKitCachedMessage;
+    clearReply?: ClearThreadReply;
+  };
+}
+const props = defineProps<IInputProviderProps>();
+const textarea = ref<HTMLTextAreaElement>();
+const isThreadMode = computed(() => props.mode === 'thread' && !!props.threadContext?.parentId);
+const showInConversation = ref(true);
+const isQuotedReplyHiddenInConversation = computed(() => (
+  isThreadMode.value && props.threadContext?.replyMessage?.threadInfo?.hideInConversation === true
+));
+const showInConversationValue = computed({
+  get: () => showInConversation.value && !isQuotedReplyHiddenInConversation.value,
+  set: (value: boolean) => { showInConversation.value = value; },
+});
+const threadReplyBarProps = computed<IRCKitReplyPreviewBarComponentProps | null>(() => {
+  const message = isThreadMode.value ? props.threadContext?.replyMessage : undefined;
+  if (!message) return null;
+  const previewText = getMessageDesc(message) + (message.messageType === MessageType.FILE ? ` ${message.content.name}` : '');
+  const thumbnail = [MessageType.IMAGE, MessageType.SIGHT].includes(message.messageType as any)
+    ? `data:image/png;base64,${message.content.content}`
+    : undefined;
+  const username = props.conversation.conversationType === ConversationType.GROUP
+    ? getGroupMemberDisplayName(message.senderUserId)
+    : context.appData.getUserProfile(message.senderUserId).name || message.senderUserId;
+  return {
+    message,
+    previewText,
+    thumbnail,
+    username,
+    cancel: () => props.threadContext?.clearReply?.(),
+  };
+});
+const activeReplyBarProps = computed(() => (isThreadMode.value ? threadReplyBarProps.value : replyBarProps.value));
+const threadSendContext = computed<IRCKitMessageSendContext | undefined>(() => {
+  if (!isThreadMode.value || !props.threadContext) return undefined;
+  const quoteMessage = props.threadContext.replyMessage;
+  const quoteInfo = quoteMessage?.messageUId
+    ? {
+      messageUId: quoteMessage.messageUId,
+      senderId: quoteMessage.senderUserId,
+      objectName: quoteMessage.messageType,
+    }
+    : undefined;
+  return {
+    parentId: props.threadContext.parentId,
+    threadRequestId: props.threadContext.requestId,
+    hideInConversation: !showInConversationValue.value,
+    deferConversationUpdate: true,
+    threadOnly: !showInConversationValue.value,
+    conversation: props.conversation,
+    quoteMessage,
+    quoteInfo,
+  };
+});
+
+const getInputMenuItemClickData = (id: string): IRCKitInputMenuItemClick => {
+  const data: IRCKitInputMenuItemClick = { id, conversation: props.conversation };
+  const sendContext = threadSendContext.value;
+  if (sendContext?.parentId) {
+    data.threadOptions = {
+      parentId: sendContext.parentId,
+      hideInConversation: sendContext.hideInConversation === true,
+      ...(sendContext.quoteInfo ? { quoteInfo: sendContext.quoteInfo } : {}),
+    };
+  }
+  return data;
+};
 
 const isH5 = ref(false);
 
@@ -115,7 +211,7 @@ const checkDevice = () => {
   isH5.value = isMobileDevice();
 };
 
-const placeholder = $t('input.placeholder');
+const placeholder = computed(() => $tt(isThreadMode.value ? 'thread.input.placeholder' : 'input.placeholder'));
 
 // 用于追踪输入内容的响应式变量
 const inputValue = ref('');
@@ -129,6 +225,7 @@ const hiddenDom = ref();
 
 /** 当前显示的二级菜单项 */
 const secondaryMenu = ref<Array<IRCKitInputMenuItem & { label: string }>>([]);
+const hoveredSecondaryMenuItemId = ref<string | null>(null);
 /** 当前触发二级菜单的按钮元素，用于定位二级菜单 */
 const currentMenuButton = ref<HTMLElement | null>(null);
 /** 当前处于打开态的顶部按钮 ID，用于面板互斥切换 */
@@ -160,6 +257,10 @@ const getButtonIcon = (item: IRCKitInputMenuItem) => {
   return item.icon;
 };
 
+const getSecondaryMenuIcon = (item: IRCKitInputMenuItem) => (
+  hoveredSecondaryMenuItemId.value === item.id && item.hoverIcon ? item.hoverIcon : item.icon
+);
+
 // 判断输入框是否有内容
 const hasContent = computed(() => inputValue.value.trim().length > 0);
 
@@ -168,7 +269,9 @@ const getTextareaEventData = () => ({
 });
 
 const emitTextareaChange = () => {
-  context.emit(new RCKitEvent(RCKitEvents.INPUT_TEXTAREA_CHANGE, getTextareaEventData()), 2);
+  if (!isThreadMode.value) {
+    context.emit(new RCKitEvent(RCKitEvents.INPUT_TEXTAREA_CHANGE, getTextareaEventData()), 2);
+  }
 };
 
 const syncInputValueAndDispatchChange = () => {
@@ -181,19 +284,39 @@ const syncInputValueAndDispatchChange = () => {
 };
 
 const handleTextareaFocus = () => {
-  context.emit(new RCKitEvent(RCKitEvents.INPUT_TEXTAREA_FOCUS, getTextareaEventData()), 2);
+  if (!isThreadMode.value) {
+    context.emit(new RCKitEvent(RCKitEvents.INPUT_TEXTAREA_FOCUS, getTextareaEventData()), 2);
+  }
 };
 
 const handleTextareaBlur = () => {
-  context.emit(new RCKitEvent(RCKitEvents.INPUT_TEXTAREA_BLUR, getTextareaEventData()), 2);
+  if (!isThreadMode.value) {
+    context.emit(new RCKitEvent(RCKitEvents.INPUT_TEXTAREA_BLUR, getTextareaEventData()), 2);
+  }
 };
 
 const closeAllPanels = () => {
-  hidePrompt();
+  hidePrompt(inputHelperState);
   secondaryMenu.value = [];
+  hoveredSecondaryMenuItemId.value = null;
   currentMenuButton.value = null;
   activePanelButtonId.value = null;
 };
+
+watch([textarea, isThreadMode], ([element, threadMode], previous) => {
+  const [previousElement] = previous || [];
+  if (previousElement && contextTextarea.value === previousElement) contextTextarea.value = undefined;
+  if (!threadMode) contextTextarea.value = element;
+}, { flush: 'sync' });
+
+watch(() => props.threadContext?.parentId, () => {
+  if (!isThreadMode.value || !textarea.value) return;
+  showInConversation.value = true;
+  clearMentionedInfo(inputHelperState);
+  closeAllPanels();
+  resetTextareaValue(textarea.value, hiddenDom.value, inputContainer.value, main.value);
+  syncInputValueAndDispatchChange();
+}, { flush: 'post' });
 
 const toggleEmojiPanel = (item: IRCKitInputMenuItem) => {
   const shouldCloseCurrentPanel = showEmoji.value && activePanelButtonId.value === item.id;
@@ -259,6 +382,10 @@ const executeMenuItemAction = (item: IRCKitInputMenuItem, event: MouseEvent) => 
   const { id } = item;
   switch (id) {
     case RCKitInputMenuID.PHOTO:
+      if (isThreadMode.value) {
+        pickFiles('image/*', (files) => context.message.sendFiles(props.conversation, files, threadSendContext.value), true);
+        return;
+      }
       context.emit(new RCKitEvent(RCKitEvents.TAKE_PHOTO_MODAL_EVENT));
       return;
     case RCKitInputMenuID.EMOJI:
@@ -267,15 +394,18 @@ const executeMenuItemAction = (item: IRCKitInputMenuItem, event: MouseEvent) => 
       closeAllPanels();
       showEmoji.value = true;
       return;
-    case RCKitInputMenuID.IMAGES:
-      pickFiles('image/jpg, image/png, image/jpeg, image/gif', (files) => context.message.sendFiles(props.conversation, files));
+    case RCKitInputMenuID.IMAGES: {
+      const accept = ['image/jpg', 'image/png', 'image/jpeg', 'image/gif'];
+      if (getAppSettings()?.isImageV2Enable) accept.push('image/webp');
+      pickFiles(accept.join(', '), (files) => context.message.sendFiles(props.conversation, files, threadSendContext.value));
       return;
+    }
     case RCKitInputMenuID.FILES:
-      pickFiles('*/*', (files) => context.message.sendFiles(props.conversation, files));
+      pickFiles('*/*', (files) => context.message.sendFiles(props.conversation, files, threadSendContext.value));
       return;
     default:
       // 业务自定义事件
-      context.emit(new RCKitEvent(RCKitEvents.INPUT_MENU_ITEM_CLICK, { id, conversation: props.conversation }), 2);
+      context.emit(new RCKitEvent(RCKitEvents.INPUT_MENU_ITEM_CLICK, getInputMenuItemClickData(id)), 2);
   }
 };
 
@@ -307,38 +437,41 @@ const showSecondaryMenu = () => {
 };
 
 const handleInsertChatEmoji = (evt: CustomEvent) => {
-  insertChatEmoji(evt, textarea.value);
+  if (!textarea.value) return;
+  insertChatEmoji(evt, textarea.value, inputHelperState);
   closeAllPanels();
   syncInputValueAndDispatchChange();
 };
 
 const handleSendImageEmoji = (evt: CustomEvent) => {
-  sendImageEmoji(evt, props.conversation);
+  sendImageEmoji(evt, props.conversation, threadSendContext.value, inputHelperState);
   closeAllPanels();
 };
 
 // 处理输入事件包装函数
 const handleInputWrapper = (event: InputEvent) => {
-  handleInput(textarea.value, hiddenDom.value, inputContainer.value, event);
+  if (!textarea.value || !hiddenDom.value || !inputContainer.value) return;
+  handleInput(textarea.value, hiddenDom.value, inputContainer.value, event, inputHelperState, props.conversation);
   syncInputValueAndDispatchChange();
 };
 
-// 包装发送消息函数，发送后同步更新 inputValue
+const handlePaste = (event: ClipboardEvent) => {
+  onPaste(event, props.conversation, threadSendContext.value);
+};
+
 const sendMessageWrapper = () => {
-  if (!textarea.value) {
-    return;
-  }
+  const input = textarea.value;
+  if (!input) return;
 
-  // 保存发送前的值，用于判断是否真的发送了消息
-  const beforeValue = textarea.value.value;
-
-  // 调用发送消息函数（会清空textarea.value）
-  sendText(textarea.value, hiddenDom.value, inputContainer.value, main.value);
-
-  // 如果消息已发送（textarea 被清空），同步更新 inputValue
-  if (textarea.value.value === '' && beforeValue.trim().length > 0) {
-    syncInputValueAndDispatchChange();
-  }
+  sendText(
+    input,
+    hiddenDom.value,
+    inputContainer.value,
+    main.value,
+    threadSendContext.value,
+    inputHelperState,
+  );
+  syncInputValueAndDispatchChange();
 };
 
 // 处理发送按钮点击
@@ -354,42 +487,44 @@ const handleSendClick = () => {
 // 1. 复用 input-helper 中已有的 Shift 状态维护和面板收起逻辑
 // 2. 在 keydown 阶段处理 Enter 发送，规避 Safari 对 keypress 触发不稳定的问题
 const handleKeyDown = (e: KeyboardEvent) => {
-  // 保存发送前的值，用于判断是否真的发送了消息
-  const beforeValue = textarea.value?.value || '';
-
-  onKeyDown(e);
-  handleEnterOnKeyDown(e, hiddenDom.value, inputContainer.value, main.value);
-
-  // 如果是 Enter 键且没有按 Shift（即可能发送了消息），检查并更新 inputValue
-  if (e.key === 'Enter' && !e.shiftKey) {
-    nextTick(() => {
-      // 如果 textarea 被清空且之前有内容，说明消息已发送，更新 inputValue
-      if (textarea.value && textarea.value.value === '' && beforeValue.trim().length > 0) {
-        syncInputValueAndDispatchChange();
-      }
-    });
+  onKeyDown(e, inputHelperState);
+  if (isThreadMode.value) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      sendMessageWrapper();
+    }
+    return;
+  }
+  const input = textarea.value;
+  const beforeValue = input?.value || '';
+  handleEnterOnKeyDown(e, hiddenDom.value, inputContainer.value, main.value, inputHelperState);
+  if (input?.value === '' && beforeValue.trim().length > 0) {
+    syncInputValueAndDispatchChange();
   }
 };
 
 const handleAtUser = (evt: CustomEvent) => {
+  if (!textarea.value) return;
   const [userId] = evt.detail;
-  addMentionedUser(userId, textarea.value);
+  addMentionedUser(userId, textarea.value, false, inputHelperState);
   syncInputValueAndDispatchChange();
 };
 
 const handleAtAllWrapper = () => {
-  handleAtAll(textarea.value);
+  if (!textarea.value) return;
+  handleAtAll(textarea.value, inputHelperState);
   syncInputValueAndDispatchChange();
 };
 
 const handleConversationOpen = async (evt: ConversationSelectedEvent) => {
+  if (isThreadMode.value || !textarea.value) return;
   const conversation = evt.data?.conversation;
   const focusInput = evt.data?.focusInput;
   const draft = conversation?.draft || '';
   // 选中回话发生变更，清理输入框既有内容
   replyMessage.value = null;
   closeAllPanels();
-  clearMentionedInfo();
+  clearMentionedInfo(inputHelperState);
   resetTextareaValue(textarea.value, hiddenDom.value, inputContainer.value, main.value, draft);
   syncInputValueAndDispatchChange();
   if (conversation && focusInput !== false) {
@@ -400,7 +535,8 @@ const handleConversationOpen = async (evt: ConversationSelectedEvent) => {
 };
 
 const setTextareaValue = (e: SetTextareaValueEvent) => {
-  if (!e.data) return;
+  if (isThreadMode.value) return;
+  if (!e.data || !textarea.value) return;
   textarea.value.focus();
   const { length } = textarea.value.value;
   textarea.value.setRangeText(e.data, length, length, 'end');
@@ -408,15 +544,43 @@ const setTextareaValue = (e: SetTextareaValueEvent) => {
   resizeTextarea(textarea.value, hiddenDom.value, inputContainer.value);
 };
 
+const replyImageV2Url = ref<string | null>();
+const replyImageV2Thumbnail = computed(() => (replyImageV2Url.value === null ? imageLoadFailedUrl.value : replyImageV2Url.value));
+watch(() => activeReplyBarProps.value?.message, async (message, _, onCleanup) => {
+  replyImageV2Url.value = undefined;
+  if (message?.messageType !== MessageType.IMAGE_V2) return;
+
+  let active = true;
+  onCleanup(() => { active = false; });
+  for (const type of IMAGE_V2_THUMBNAIL_ORDER) {
+    const url = getImageV2ResourceUrl(getImageV2Resource(message.content, type));
+    if (!url) continue;
+    const authorizedUrl = await getAuthorizedDownloadUrl(url).catch(() => undefined);
+    if (!active) return;
+    if (!authorizedUrl) continue;
+
+    const image = new Image();
+    image.src = authorizedUrl;
+    const loaded = await image.decode().then(() => true, () => false);
+    if (!active) return;
+    if (loaded) {
+      replyImageV2Url.value = authorizedUrl;
+      return;
+    }
+  }
+  replyImageV2Url.value = null;
+}, { immediate: true });
+
 // 监听回复消息变更
 watch(replyMessage, (val, oldVal) => {
+  if (isThreadMode.value) return;
   // 同一回复目标的内容更新不应重复插入 @、抢占焦点或调整滚动位置。
   if (val && oldVal && val.messageUId && val.messageUId === oldVal.messageUId && isSameConversation(val, oldVal)) return;
   // reply 消息变更，保留输入框信息和 MentionedInfo。只有切换会话和发送消息成功清空
   // clearMentionedInfo();
   // resetTextareaValue(textarea.value, hiddenDom.value, inputContainer.value, main.value);
   // 重新添加 @ 信息
-  if (val && context.store.getCommandSwitch(RCKitCommand.PROMPT_SENDER_WHEN_QUOTE_MESSAGE)) {
+  if (val && textarea.value && context.store.getCommandSwitch(RCKitCommand.PROMPT_SENDER_WHEN_QUOTE_MESSAGE)) {
     addMentionedUser(val.senderUserId, textarea.value, true);
   }
 
@@ -453,13 +617,17 @@ const handleWindowResize = () => {
   }
 };
 
+const handleKeyUp = (event: KeyboardEvent) => onKeyUp(event, inputHelperState);
+
 const handleMessagesDeleted = (evt: MessagesDeletedEvent) => {
   if (!replyMessage.value) return;
   const unavailableMessage = evt.data.find((data) => data.target.messageUId === replyMessage.value?.messageUId);
   if (!unavailableMessage) return;
 
   replyMessage.value = null;
-  context.alert(unavailableMessage.recallMsg ? 'alert.message-recalled' : 'alert.message-deleted');
+  if (shouldShowDeletedReplyAlert(evt, unavailableMessage.target)) {
+    context.alert(unavailableMessage.recallMsg ? 'alert.message-recalled' : 'alert.message-deleted');
+  }
 };
 
 const handleMessageStateChange = (evt: MessageStateChangeEvent) => {
@@ -480,25 +648,38 @@ onMounted(() => {
   // 全局监听关闭
   window.addEventListener('click', handleWindowClick);
   window.addEventListener('resize', handleWindowResize);
-  textarea.value.addEventListener('paste', onPaste);
-  const draft = openedConversation.value?.draft || '';
+  textarea.value?.addEventListener('paste', handlePaste);
+  const draft = isThreadMode.value ? '' : openedConversation.value?.draft || '';
   // 重挂载恢复草稿必须走 resetTextareaValue，按内容行数重算输入框高度，否则多行草稿会被压回单行高度
-  resetTextareaValue(textarea.value, hiddenDom.value, inputContainer.value, main.value, draft);
+  if (textarea.value && hiddenDom.value && inputContainer.value && main.value) {
+    resetTextareaValue(textarea.value, hiddenDom.value, inputContainer.value, main.value, draft);
+  }
   syncInputValueAndDispatchChange();
-  context.addEventListener(RCKitEvents.CONVERSATION_SELECTED, handleConversationOpen);
-  context.addEventListener(InnerEvent.SET_TEXTAREA_VALUE_EVENT, setTextareaValue);
-  context.addEventListener(RCKitEvents.MESSAGES_DELETED, handleMessagesDeleted);
-  context.addEventListener(InnerEvent.MESSAGE_STATE_CHANGE, handleMessageStateChange);
+  if (!isThreadMode.value) {
+    context.addEventListener(RCKitEvents.CONVERSATION_SELECTED, handleConversationOpen);
+    context.addEventListener(InnerEvent.SET_TEXTAREA_VALUE_EVENT, setTextareaValue);
+    context.addEventListener(RCKitEvents.MESSAGES_DELETED, handleMessagesDeleted);
+    context.addEventListener(InnerEvent.MESSAGE_STATE_CHANGE, handleMessageStateChange);
+  }
 });
 onBeforeUnmount(() => {
+  if (isThreadMode.value) {
+    clearMentionedInfo(inputHelperState);
+    inputValue.value = '';
+    if (textarea.value) textarea.value.value = '';
+    closeAllPanels();
+  }
   // 全局移除监听
   window.removeEventListener('click', handleWindowClick);
   window.removeEventListener('resize', handleWindowResize);
-  textarea.value.removeEventListener('paste', onPaste);
-  context.removeEventListener(RCKitEvents.CONVERSATION_SELECTED, handleConversationOpen);
-  context.removeEventListener(InnerEvent.SET_TEXTAREA_VALUE_EVENT, setTextareaValue);
-  context.removeEventListener(RCKitEvents.MESSAGES_DELETED, handleMessagesDeleted);
-  context.removeEventListener(InnerEvent.MESSAGE_STATE_CHANGE, handleMessageStateChange);
+  textarea.value?.removeEventListener('paste', handlePaste);
+  if (contextTextarea.value === textarea.value) contextTextarea.value = undefined;
+  if (!isThreadMode.value) {
+    context.removeEventListener(RCKitEvents.CONVERSATION_SELECTED, handleConversationOpen);
+    context.removeEventListener(InnerEvent.SET_TEXTAREA_VALUE_EVENT, setTextareaValue);
+    context.removeEventListener(RCKitEvents.MESSAGES_DELETED, handleMessagesDeleted);
+    context.removeEventListener(InnerEvent.MESSAGE_STATE_CHANGE, handleMessageStateChange);
+  }
 });
 </script>
 
@@ -542,6 +723,34 @@ onBeforeUnmount(() => {
   height: 30px;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.rc-thread-input-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: #020814;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rc-thread-input-option.is-disabled {
+  color: #8B9099;
+  cursor: not-allowed;
+}
+
+.rc-thread-input-option input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #1677FF;
+}
+
+.rc-thread-input-option.is-disabled input {
+  cursor: not-allowed;
 }
 
 /* 输入框外层容器（包裹输入框、发送按钮和引用消息） */

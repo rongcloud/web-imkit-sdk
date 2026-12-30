@@ -1,23 +1,26 @@
 <template>
   <div class="gif-message-container">
     <rc-file-transfer-ctrl-provider :message="props.message" :position="position">
-      <div class="gif-message-box" :class="{ 'is-quote': isQuote }">
-        <img :src="imageUrl" :onerror="handleError" @load="handleLoad" alt="Git Image"/>
+      <div class="gif-message-box" :class="{ 'is-quote': isQuote, 'is-fallback': loadFailed }">
+        <img v-if="imageUrl || loadFailed" :key="imageUrl"
+          :src="loadFailed ? imageLoadFailedUrl : imageUrl" :alt="loadFailed ? imageLoadFailedText : 'GIF Image'"
+          @error="handleError" @load="adjustMessageListScroll"/>
       </div>
     </rc-file-transfer-ctrl-provider>
   </div>
 </template>
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue';
-import { IMAGE_FAILED } from '@lib/assets/index';
 import { InnerEvent } from '@lib/core/EventDefined';
 import { RCKitEvent } from '@lib/core/RCKitEvent';
 import { getAuthorizedDownloadUrl } from '@lib/helper/download';
+import { imageLoadFailedText, imageLoadFailedUrl } from '@lib/ui/image-load-failed';
 import { IRCKitMessageComponentProps, RCKitMessageComponentRenderPosition } from '@lib/ui/interface';
 import { ctx } from '@lib/ui/provider/context';
 
 const props = defineProps<IRCKitMessageComponentProps>();
 const imageUrl = ref<string>();
+const loadFailed = ref(false);
 const isQuote = props.position === RCKitMessageComponentRenderPosition.QUOTE_INFO;
 
 const adjustMessageListScroll = () => {
@@ -25,19 +28,18 @@ const adjustMessageListScroll = () => {
   ctx().dispatch(new RCKitEvent(InnerEvent.ADJUST_MESSAGE_LIST_SCROLL));
 };
 
-const handleLoad = () => {
-  adjustMessageListScroll();
-};
-
 const handleError = () => {
-  imageUrl.value = IMAGE_FAILED;
+  if (loadFailed.value) return;
+  loadFailed.value = true;
   adjustMessageListScroll();
 };
 
 let requestId = 0;
-watch(() => props.message.content.remoteUrl, async (url) => {
+watch(() => props.message.content.remoteUrl || props.message.localMediaUrl, async (url) => {
   const currentRequestId = ++requestId;
-  const authorizedUrl = await getAuthorizedDownloadUrl(url);
+  imageUrl.value = undefined;
+  loadFailed.value = false;
+  const authorizedUrl = await getAuthorizedDownloadUrl(url).catch(() => undefined);
   if (currentRequestId !== requestId) {
     return;
   }
@@ -84,6 +86,14 @@ onUnmounted(() => {
   height: 100%;
   max-width: 100%;
   object-fit: contain;
+}
+
+.gif-message-box.is-fallback {
+  border-color: transparent;
+
+  > img {
+    object-fit: scale-down;
+  }
 }
 
 .gif-message-box.is-quote {

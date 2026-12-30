@@ -17,6 +17,7 @@ import MessageTime from './message-time.ce.vue';
 import MessageSelect from './message-select.ce.vue';
 import TextMessage from './messages/text-message.ce.vue';
 import ImageMessage from './messages/image-message.ce.vue';
+import ImageV2Message from './messages/image-v2-message.ce.vue';
 import UnsupportedMessage from './messages/unsupported-message.ce.vue';
 import SightMessage from './messages/sight-message.ce.vue';
 import FileMessage from './messages/file-message.ce.vue';
@@ -57,6 +58,7 @@ export const InnerComponentTag = {
   MODAL_DIALOG: 'rc-modal-dialog',
   TEXT_MESSAGE: 'rc-text-message',
   IMAGE_MESSAGE: 'rc-image-message',
+  IMAGE_V2_MESSAGE: 'rc-image-v2-message',
   UNSUPPORTED_MESSAGE: 'rc-unsupported-message',
   SIGHT_MESSAGE: 'rc-sight-message',
   FILE_MESSAGE: 'rc-file-message',
@@ -91,6 +93,7 @@ export const components: { [key:string]: any } = {
   [InnerComponentTag.MESSAGE_SELECT]: MessageSelect,
   [InnerComponentTag.TEXT_MESSAGE]: TextMessage,
   [InnerComponentTag.IMAGE_MESSAGE]: ImageMessage,
+  [InnerComponentTag.IMAGE_V2_MESSAGE]: ImageV2Message,
   [InnerComponentTag.UNSUPPORTED_MESSAGE]: UnsupportedMessage,
   [InnerComponentTag.SIGHT_MESSAGE]: SightMessage,
   [InnerComponentTag.FILE_MESSAGE]: FileMessage,

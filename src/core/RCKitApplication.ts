@@ -1,7 +1,9 @@
 import {
   IConversationOption, ILogger, LogL, PluginContext,
 } from '@rongcloud/engine';
-import { BaseMessage, IAReceivedMessage, ISendMessageOptions } from '@rongcloud/imlib-next';
+import {
+  BaseMessage, IAReceivedMessage, IInsertOptions, ISendMessageOptions,
+} from '@rongcloud/imlib-next';
 import { IRCKitUserProfile } from '@lib/modules/appdata/UserCache';
 import { IRCKitGroupProfile, IRCKitGroupMemberProfile } from '@lib/modules/appdata/GroupCache';
 import { RCKitCommand } from '../enums/RCKitCommand';
@@ -499,10 +501,11 @@ export class RCKitApplication extends EventDispatcher<EventDefined> {
    * 向本地插入一条消息
    * @param conversation - 会话
    * @param message - 消息
+   * @param options - 插入选项，可指定线程信息
    */
   @AfterReady(LogTag.A_INSERT_MESSAGE_E)
-  insertMessage(conversation: IConversationOption, message: BaseMessage<any>): Promise<{ code: number }> {
-    return this._ctx.message.insertMessage(conversation, message);
+  insertMessage(conversation: IConversationOption, message: BaseMessage<any>, options?: IInsertOptions): Promise<{ code: number }> {
+    return this._ctx.message.insertMessage(conversation, message, options);
   }
 
   /**

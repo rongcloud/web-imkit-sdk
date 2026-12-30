@@ -4,14 +4,23 @@
       <rc-connection-status :visible="connectionStatus !== RCConnectionStatus.CONNECTED && showConnectionStatus" :status="connectionStatus" :code="connectionCode"></rc-connection-status>
       <rc-conversation-empty style="width: 100%; height: 100%;" v-if="!opened" :desc="emptyDesc"></rc-conversation-empty>
       <template v-else>
-        <rc-conversation-detail-bar-provider :conversation="opened" :show-back="showConversationDetailBackValue"></rc-conversation-detail-bar-provider>
-        <rc-toast-provider></rc-toast-provider>
-        <rc-message-list-provider class="rc-kit-msg-list" ref="messageListRef"
-          @selection-change="handleSelectionChange"></rc-message-list-provider>
-        <rc-input-provider :conversation="opened"
-          v-show="!selection.active && !isSystem"></rc-input-provider>
-        <rc-multi-choice-menu-provider v-if="selection.active" :messages="selection.messages" :is-h5="isH5"
-          @cancel="messageListRef?.exitMultiChoiceMode()"></rc-multi-choice-menu-provider>
+        <div class="rc-kit-detail-layout">
+          <div class="rc-kit-main-detail">
+            <rc-conversation-detail-bar-provider :conversation="opened" :show-back="showConversationDetailBackValue"></rc-conversation-detail-bar-provider>
+            <rc-toast-provider></rc-toast-provider>
+            <rc-message-list-provider class="rc-kit-msg-list" ref="messageListRef"
+              @selection-change="handleSelectionChange"></rc-message-list-provider>
+            <rc-input-provider :conversation="opened"
+              v-show="!selection.active && !isSystem"></rc-input-provider>
+            <rc-multi-choice-menu-provider v-if="selection.active" :messages="selection.messages" :is-h5="isH5"
+              @cancel="messageListRef?.exitMultiChoiceMode()"></rc-multi-choice-menu-provider>
+          </div>
+          <rc-thread-detail-provider
+            v-if="openedThread"
+            :key="openedThread.requestId"
+            :thread="openedThread">
+          </rc-thread-detail-provider>
+        </div>
       </template>
     </div>
   </div>
@@ -25,7 +34,7 @@ import { ConnectionStatusChangeEvent, InnerEvent } from '@lib/core/EventDefined'
 import { RCKitCommand } from '@lib/enums/RCKitCommand';
 import type { IRCKitCachedMessage } from '@lib/modules/MessageDataModule';
 import {
-  openedConversation as opened, ctx, setEnvInfo, showConversationDetailBack,
+  openedConversation as opened, openedThread, ctx, setEnvInfo, showConversationDetailBack,
 } from './context';
 import { $t } from '../i18n-vue';
 import { isMobileDevice } from '../../helper';
@@ -106,8 +115,36 @@ onUnmounted(() => {
   position: relative;
 }
 
+.rc-kit-detail-layout {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.rc-kit-main-detail {
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .rc-kit-app-inner {
   position: relative;
+}
+
+.rc-kit-app-wrapper-right.is-h5 .rc-kit-detail-layout {
+  position: relative;
+}
+
+.rc-kit-app-wrapper-right.is-h5 rc-thread-detail-provider {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
 }
 
 .camera-screen {

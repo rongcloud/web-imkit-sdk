@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import type { Ref } from 'vue';
 import {
   BaseMessage, ConversationType, GIFMessage, IConversationOption, ImageMessage, MentionedType, ReferenceMessage, TextMessage,
   MessageType,
@@ -9,25 +10,36 @@ import { IRCKitGifImageInfo } from '@lib/modules/InputModule';
 import { InnerEvent } from '@lib/core/EventDefined';
 import { RCKitEvent } from '@lib/core/RCKitEvent';
 import { ctx, replyMessage, selectedGroupMembers } from './context';
+import type { IRCKitMessageSendContext, IRCKitCachedMessage } from '../../modules/MessageDataModule';
 import { $tt } from '../i18n-vue';
 
-/** 是否显示二级菜单 */
-export const secondaryVisible = ref(false);
-/** 显示表情面板 */
-export const showEmoji = ref(false);
-/** 显示 @ 列表 */
-export const showAtList = ref(false);
-/** 当前 mentioned 用户列表 */
-const mentionedUsers: Map<string, string> = new Map();
-/** 是否已添加 @所有人 相关标识 */
-let atAll = false;
+export interface IInputHelperState {
+  secondaryVisible: Ref<boolean>;
+  showEmoji: Ref<boolean>;
+  showAtList: Ref<boolean>;
+  mentionedUsers: Map<string, string>;
+  atAll: boolean;
+  shiftDown: boolean;
+}
+
+export const createInputHelperState = (): IInputHelperState => ({
+  secondaryVisible: ref(false),
+  showEmoji: ref(false),
+  showAtList: ref(false),
+  mentionedUsers: new Map(),
+  atAll: false,
+  shiftDown: false,
+});
+
+const defaultInputHelperState = createInputHelperState();
+export const { secondaryVisible, showEmoji, showAtList } = defaultInputHelperState;
 
 /**
  * 清空缓存的 @ 信息
  */
-export const clearMentionedInfo = () => {
-  atAll = false;
-  mentionedUsers.clear();
+export const clearMentionedInfo = (state = defaultInputHelperState) => {
+  state.atAll = false;
+  state.mentionedUsers.clear();
 };
 
 /**
@@ -36,42 +48,52 @@ export const clearMentionedInfo = () => {
  * @param textarea
  * @returns
  */
-export const addMentionedUser = (userId: string, textarea: HTMLTextAreaElement, prefix: boolean = false) => {
+export const addMentionedUser = (
+  userId: string,
+  textarea: HTMLTextAreaElement,
+  prefix = false,
+  state = defaultInputHelperState,
+) => {
   const groupMembers = selectedGroupMembers.value;
   const user = groupMembers.find((member) => member.userId === userId);
   if (!user) {
     return;
   }
 
-  hidePrompt();
+  hidePrompt(state);
   const name = user.nickname || user.name;
-  mentionedUsers.set(userId, `@${name}`);
+  state.mentionedUsers.set(userId, `@${name}`);
   textarea.focus();
   const txt = prefix ? `@${name} ` : `${name} `;
   textarea.setRangeText(txt, textarea.selectionStart, textarea.selectionEnd, 'end');
 };
 
-export const handleAtAll = (textarea: HTMLTextAreaElement) => {
-  atAll = true;
-  hidePrompt();
+export const handleAtAll = (textarea: HTMLTextAreaElement, state = defaultInputHelperState) => {
+  state.atAll = true;
+  hidePrompt(state);
 
   textarea.focus();
   textarea.setRangeText(`${$tt('input.mentioned.all')} `, textarea.selectionStart, textarea.selectionEnd, 'end');
 };
 
 /** 隐藏输入相关弹窗 */
-export const hidePrompt = () => {
-  secondaryVisible.value = false;
-  showEmoji.value = false;
-  showAtList.value = false;
+export const hidePrompt = (state = defaultInputHelperState) => {
+  state.secondaryVisible.value = false;
+  state.showEmoji.value = false;
+  state.showAtList.value = false;
 };
 
-export const showEmojiPanel = () => {
-  showEmoji.value = true;
+export const showEmojiPanel = (state = defaultInputHelperState) => {
+  state.showEmoji.value = true;
 };
 
-export const sendImageEmoji = (evt: CustomEvent, conversation: IConversationOption) => {
-  hidePrompt();
+export const sendImageEmoji = async (
+  evt: CustomEvent,
+  conversation: IConversationOption,
+  sendContext?: IRCKitMessageSendContext,
+  state = defaultInputHelperState,
+): Promise<void> => {
+  hidePrompt(state);
   const { detail } = evt;
   const { url, thumbnail, gif } = detail;
   let message: BaseMessage;
@@ -86,7 +108,7 @@ export const sendImageEmoji = (evt: CustomEvent, conversation: IConversationOpti
   const context = ctx();
 
   let sendOpts: ISendMessageOptions = {};
-  const replyMsg = replyMessage.value;
+  const replyMsg = sendContext?.parentId ? sendContext.quoteMessage || null : replyMessage.value;
   // 开启引用 v2 的情况下，发送图片消息携带 quoteInfo 字段；
   if (
     replyMsg
@@ -99,26 +121,36 @@ export const sendImageEmoji = (evt: CustomEvent, conversation: IConversationOpti
       objectName: replyMsg.messageType,
     };
   }
-  ctx().message.sendMessage(conversation, message, sendOpts, replyMsg);
+  if (sendContext) {
+    sendOpts.parentId = sendContext.parentId;
+    sendOpts.hideInConversation = sendContext.hideInConversation;
+    if (sendContext.quoteInfo) sendOpts.quoteInfo = sendContext.quoteInfo;
+  }
+  await ctx().message.sendMessage(conversation, message, sendOpts, replyMsg, sendContext);
   // 白名单仅控制是否携带 quoteInfo；V2 下消息提交后均结束本次回复态，避免后续消息误用旧引用。
-  if (replyMsg && context.isQuoteMessageV2Enabled && replyMessage.value === replyMsg) {
+  if (!sendContext && replyMsg && context.isQuoteMessageV2Enabled && replyMessage.value === replyMsg) {
     replyMessage.value = null;
   }
 };
 
-export const insertChatEmoji = (evt: CustomEvent, textarea: HTMLTextAreaElement) => {
+export const insertChatEmoji = (
+  evt: CustomEvent,
+  textarea: HTMLTextAreaElement,
+  state = defaultInputHelperState,
+) => {
   textarea.focus();
   textarea.setRangeText(evt.detail, textarea.selectionStart, textarea.selectionEnd, 'end');
-  hidePrompt();
+  hidePrompt(state);
   // 发送输入中状态
   ctx().conversation.sendTypingStatus();
 };
 
-const pickFile = (filter: string, handle: (files: File[]) => void) => {
+const pickFile = (filter: string, handle: (files: File[]) => void, capture = false) => {
   const element = document.createElement('input');
   element.type = 'file';
   element.accept = filter;
   element.multiple = true;
+  if (capture) element.setAttribute('capture', 'environment');
   element.onchange = () => {
     handle(Array.from(element.files || []));
   };
@@ -129,11 +161,12 @@ const pickFile = (filter: string, handle: (files: File[]) => void) => {
   element.click();
 };
 
-const pickFileOnSafari = (filter: string, handle: (files: File[]) => void) => {
+const pickFileOnSafari = (filter: string, handle: (files: File[]) => void, capture = false) => {
   const element = document.createElement('input');
   element.type = 'file';
   element.accept = filter;
   element.multiple = true;
+  if (capture) element.setAttribute('capture', 'environment');
   // Safari 对未挂载到 DOM 的临时 file input 兼容性不稳定，挂到 body 上更稳一些
   element.style.position = 'fixed';
   element.style.left = '-9999px';
@@ -245,27 +278,22 @@ export const pickFiles = isSafari() ? pickFileOnSafari : pickFile;
  * @param event
  * @param dom
  */
-export const showInputBoxSecondaryMenu = (event: MouseEvent, dom: HTMLElement) => {
+export const showInputBoxSecondaryMenu = (event: MouseEvent, dom: HTMLElement, state = defaultInputHelperState) => {
   dom.style.bottom = '50px';
-  secondaryVisible.value = true;
+  state.secondaryVisible.value = true;
 };
-
-/**
- * shift 键是否按下
- */
-let shiftDown = false;
 
 /**
  * 键盘按下事件
  * @param e
  */
-export const onKeyDown = (e: KeyboardEvent) => {
+export const onKeyDown = (e: KeyboardEvent, state = defaultInputHelperState) => {
   switch (e.key) {
     case 'Backspace':
-      hidePrompt();
+      hidePrompt(state);
       break;
     case 'Shift':
-      shiftDown = true;
+      state.shiftDown = true;
       break;
     case 'ArrowRight':
     case 'ArrowLeft':
@@ -286,9 +314,10 @@ export const handleEnterOnKeyDown = (
   hidden: HTMLDivElement,
   container: HTMLDivElement,
   bar: HTMLDivElement,
+  state = defaultInputHelperState,
 ) => {
   if (e.key === 'Enter') {
-    _handleEnter(e, hidden, container, bar);
+    _handleEnter(e, hidden, container, bar, state);
   }
 };
 
@@ -296,15 +325,22 @@ export const handleEnterOnKeyDown = (
  * 键盘抬起事件
  * @param e
  */
-export const onKeyUp = (e: KeyboardEvent) => {
+export const onKeyUp = (e: KeyboardEvent, state = defaultInputHelperState) => {
   if (e.key === 'Shift') {
-    shiftDown = false;
+    state.shiftDown = false;
   }
 };
 
 const isComposingInput = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 229;
 
-export const handleInput = (textarea: HTMLTextAreaElement, hidden: HTMLDivElement, container: HTMLDivElement, event: InputEvent) => {
+export const handleInput = (
+  textarea: HTMLTextAreaElement,
+  hidden: HTMLDivElement,
+  container: HTMLDivElement,
+  event: InputEvent,
+  state = defaultInputHelperState,
+  conversationOverride?: IConversationOption,
+) => {
   const { value } = textarea;
   resizeTextarea(textarea, hidden, container);
 
@@ -313,27 +349,27 @@ export const handleInput = (textarea: HTMLTextAreaElement, hidden: HTMLDivElemen
   const insertedText = event.data ?? '';
   const shouldShowAtList = event.inputType === 'insertText' && insertedText.includes('@');
   if (shouldShowAtList) {
-    const conversation = ctx().conversation.getOpenedConversation();
+    const conversation = conversationOverride || ctx().conversation.getOpenedConversation();
     if (conversation?.conversationType === ConversationType.GROUP) {
-      hidePrompt();
-      showAtList.value = true;
+      hidePrompt(state);
+      state.showAtList.value = true;
     }
   } else {
-    showAtList.value = false;
+    state.showAtList.value = false;
   }
 
   // 判断 mentionedUsers 是否有变更，用户可能从任何位置增加或删除字符
-  mentionedUsers.forEach((reg, userId) => {
+  state.mentionedUsers.forEach((reg, userId) => {
     if (!value.includes(reg)) {
-      mentionedUsers.delete(userId);
+      state.mentionedUsers.delete(userId);
     }
   });
 
   // 检查 @all 是否仍有效
-  if (atAll) {
+  if (state.atAll) {
     const atAllTag = `@${$tt('input.mentioned.all')}`;
     if (!value.includes(atAllTag)) {
-      atAll = false;
+      state.atAll = false;
     }
   }
 
@@ -430,8 +466,15 @@ export const resetTextareaValue = (textarea: HTMLTextAreaElement, hidden: HTMLDi
 /**
  * 发送消息的核心逻辑
  */
-export const sendText = (textarea: HTMLTextAreaElement, hidden: HTMLDivElement, container: HTMLDivElement, bar: HTMLDivElement) => {
-  const conversation = ctx().conversation.getOpenedConversation()!;
+export const sendText = async (
+  textarea: HTMLTextAreaElement,
+  hidden: HTMLDivElement,
+  container: HTMLDivElement,
+  bar: HTMLDivElement,
+  sendContext?: IRCKitMessageSendContext,
+  state = defaultInputHelperState,
+): Promise<void> => {
+  const conversation = sendContext?.conversation || ctx().conversation.getOpenedConversation()!;
   if (!conversation) {
     return;
   }
@@ -441,15 +484,20 @@ export const sendText = (textarea: HTMLTextAreaElement, hidden: HTMLDivElement, 
     return;
   }
 
-  const mentionedType = atAll ? MentionedType.ALL : MentionedType.SINGAL;
+  const mentionedType = state.atAll ? MentionedType.ALL : MentionedType.SINGAL;
   const context = ctx();
-  const replyMsg = replyMessage.value;
+  const replyMsg = sendContext?.parentId ? sendContext.quoteMessage || null : replyMessage.value;
 
   // 发送消息
   let msg: BaseMessage;
   const sendOpts: ISendMessageOptions = {};
 
-  if (replyMsg) {
+  if (sendContext) {
+    msg = new TextMessage({ content });
+    if (sendContext.quoteInfo) sendOpts.quoteInfo = sendContext.quoteInfo;
+    sendOpts.parentId = sendContext.parentId;
+    sendOpts.hideInConversation = sendContext.hideInConversation;
+  } else if (replyMsg) {
     if (context.isQuoteMessageV2Enabled) {
       // 开启已读 v2 的情况下，发普通消息，携带 quoteInfo 字段
       msg = new TextMessage({ content });
@@ -474,12 +522,12 @@ export const sendText = (textarea: HTMLTextAreaElement, hidden: HTMLDivElement, 
     msg = new TextMessage({ content });
   }
 
-  sendOpts.isMentioned = atAll || mentionedUsers.size > 0;
+  sendOpts.isMentioned = state.atAll || state.mentionedUsers.size > 0;
 
   if (sendOpts.isMentioned) {
     msg.content.mentionedInfo = {
       type: mentionedType,
-      userIdList: Array.from(mentionedUsers.keys()),
+      userIdList: Array.from(state.mentionedUsers.keys()),
     };
   }
   const types: string[] = [MessageType.TEXT, MessageType.REFERENCE];
@@ -491,35 +539,43 @@ export const sendText = (textarea: HTMLTextAreaElement, hidden: HTMLDivElement, 
     ctx().alert('alert.send.message.maxcount', maxLength);
     return;
   }
-  context.message.sendMessage(conversation, msg, sendOpts, replyMsg);
+
+  clearMentionedInfo(state);
+  resetTextareaValue(textarea, hidden, container, bar);
+  await context.message.sendMessage(conversation, msg, sendOpts, replyMsg, sendContext);
   // 消息通过本地校验并提交后结束回复态；白名单未命中只影响 quoteInfo，不应保留旧回复。
-  if (replyMsg && replyMessage.value === replyMsg) {
+  if (!sendContext && replyMsg && replyMessage.value === replyMsg) {
     replyMessage.value = null;
   }
-
-  // 清空内容，重置高度
-  clearMentionedInfo();
-  textarea.value = '';
-  resizeTextarea(textarea, hidden, container);
 };
 
-const _handleEnter = (e: KeyboardEvent, hidden: HTMLDivElement, container: HTMLDivElement, bar: HTMLDivElement) => {
+const _handleEnter = (
+  e: KeyboardEvent,
+  hidden: HTMLDivElement,
+  container: HTMLDivElement,
+  bar: HTMLDivElement,
+  state = defaultInputHelperState,
+) => {
   const target = e.target as HTMLTextAreaElement;
   if (isComposingInput(e)) {
     return;
   }
 
-  if (shiftDown) {
+  if (state.shiftDown) {
     // 正常换行行为
     return;
   }
 
   // 取消默认事件
   e.preventDefault();
-  sendText(target, hidden, container, bar);
+  sendText(target, hidden, container, bar, undefined, state);
 };
 
-export const onPaste = (event: ClipboardEvent) => {
+export const onPaste = (
+  event: ClipboardEvent,
+  conversationOverride?: IConversationOption,
+  sendContext?: IRCKitMessageSendContext,
+) => {
   const paste: DataTransfer | null = event.clipboardData;
   if (!paste) {
     return;
@@ -532,7 +588,7 @@ export const onPaste = (event: ClipboardEvent) => {
   event.preventDefault();
 
   const context = ctx();
-  const conversation = context.conversation.getOpenedConversation()!;
+  const conversation = conversationOverride || context.conversation.getOpenedConversation()!;
 
   // 处理文件类型数据
   const files = Array.from(paste.files);
@@ -546,5 +602,5 @@ export const onPaste = (event: ClipboardEvent) => {
     return;
   }
 
-  context.message.sendFiles(conversation, validFiles);
+  context.message.sendFiles(conversation, validFiles, sendContext);
 };

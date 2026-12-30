@@ -6,7 +6,7 @@
     <div v-if="props.direction === 0" class="forward-icon" @click="emit('location')">
       <img style="transform: rotate(180deg);" :src="TRIANGLE_ICON" alt="TRIANGLE_ICON">
     </div>
-    <div class="count">{{ props.count }}</div>
+    <div class="count">{{ (props.count ?? 0) > 99 ? '99+' : props.count }}</div>
     <div v-if="props.direction === 1" class="forward-icon" @click="emit('location')">
       <img :src="TRIANGLE_ICON" alt="TRIANGLE_ICON">
     </div>

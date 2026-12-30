@@ -1,4 +1,7 @@
-import { InnerEvent, AudioPlayState } from '../core/EventDefined';
+import { MessageType } from '@rongcloud/imlib-next';
+import {
+  InnerEvent, AudioPlayState, MessagesDeletedEvent, RCKitEvents, ThreadMessageChangeEvent,
+} from '../core/EventDefined';
 import { RCKitEvent } from '../core/RCKitEvent';
 import { RCKitModule } from './RCKitModule';
 
@@ -23,12 +26,16 @@ export class AudioPlayer extends RCKitModule {
     this._audio.addEventListener('ended', this._onEnded);
     this._audio.addEventListener('timeupdate', this._onTimeUpdate);
     this._audio.addEventListener('error', this._onError);
+    this.ctx.addEventListener(RCKitEvents.MESSAGES_DELETED, this._onMessagesDeleted);
+    this.ctx.addEventListener(InnerEvent.THREAD_MESSAGE_CHANGE, this._onThreadMessageChange);
   }
 
   protected _onDestroyUserCache(): void {
     this._audio.removeEventListener('ended', this._onEnded);
     this._audio.removeEventListener('timeupdate', this._onTimeUpdate);
     this._audio.removeEventListener('error', this._onError);
+    this.ctx.removeEventListener(RCKitEvents.MESSAGES_DELETED, this._onMessagesDeleted);
+    this.ctx.removeEventListener(InnerEvent.THREAD_MESSAGE_CHANGE, this._onThreadMessageChange);
     this.stop();
   }
 
@@ -59,6 +66,27 @@ export class AudioPlayer extends RCKitModule {
     this._status = 'stopped';
     this._dispatch();
   }
+
+  private _isCurrentMessage(messageUId: string, transactionId?: number): boolean {
+    return (!!this._messageUId && this._messageUId === messageUId)
+      || (!!this._transactionId && this._transactionId === transactionId);
+  }
+
+  private _onMessagesDeleted = ({ data }: MessagesDeletedEvent): void => {
+    if (data.some(({ target }) => this._isCurrentMessage(target.messageUId, target.transactionId))) {
+      this.stop();
+    }
+  };
+
+  private _onThreadMessageChange = ({ data }: ThreadMessageChangeEvent): void => {
+    const messages = Array.isArray(data) ? data : data.messages;
+    if (messages.some((message) => (
+      (message.messageType === MessageType.RECALL || message.messageType === MessageType.RECALL_NOTIFICATION_MESSAGE)
+      && this._isCurrentMessage(message.messageUId, message.transactionId)
+    ))) {
+      this.stop();
+    }
+  };
 
   /**
    * 获取当前播放状态
@@ -94,7 +122,7 @@ export class AudioPlayer extends RCKitModule {
    * @param transactionId 本地上行消息的 transactionId，上行消息无 uid，因此需要传递 transactionId 以标识唯一消息
    */
   play(url: string, messageUId: string, transactionId?: number): void {
-    if ((this._messageUId && this._messageUId === messageUId) || (this._transactionId && this._transactionId === transactionId)) {
+    if (this._isCurrentMessage(messageUId, transactionId)) {
       // 继续播放
       if (this._status === 'stopped') {
         this._status = 'playing';
@@ -106,7 +134,7 @@ export class AudioPlayer extends RCKitModule {
 
     this._status = 'playing';
     this._messageUId = messageUId;
-    this._transactionId = 0;
+    this._transactionId = transactionId || 0;
     this._progress = 0;
 
     this._audio.src = url;

@@ -9,9 +9,9 @@
               alt="Close Icon">
           </div>
         </div>
-        <div class="video-container" ref="videoContainer">
+        <div class="video-container">
           <video v-show="!photo && stream" ref="videoDom" playsinline :srcObject="stream" autoplay></video>
-          <img ref="imageDom" v-show="photo" :src="photo" alt="Photo">
+          <img v-show="photo" :src="photo || undefined" alt="Photo">
           <span class="message" v-if="!stream">{{ message }}</span>
           <!-- 悬浮按钮区域 -->
           <div v-if="stream" class="floating-buttons">
@@ -33,10 +33,10 @@
 
 <script setup lang="ts">
 import {
-  onMounted, onUnmounted, ref, nextTick, computed,
+  onMounted, onUnmounted, ref, computed,
 } from 'vue';
 import { RCKitEvents } from '@lib/core/EventDefined';
-import { ctx, replyMessage } from '../context';
+import { ctx } from '../context';
 import {
   TAKE_PHOTO_CAMERA_ICON, TAKE_PHOTO_RETRY_ICON, MODAL_CLOSE_ICON, MODAL_CLOSE_HOVER_ICON, TAKE_PHOTO_SEND_ICON,
 } from '../../../assets';
@@ -46,16 +46,15 @@ const emit = defineEmits<{(e: string, ...item: any[]): void,
 }>();
 
 const context = ctx();
-const videoDom = ref();
-const videoContainer = ref();
-const imageDom = ref();
+const videoDom = ref<HTMLVideoElement>();
 const stream = ref<MediaStream | null>(null);
 const photo = ref<string>('');
 const closeHover = ref(false);
 let blob: Blob | null = null;
+const PHOTO_MIME = 'image/jpeg';
 
 let capturing: Promise<void> | null = null;
-let isMounted = false;
+let encoding = false;
 
 const errormsg = ref('');
 const message = computed(() => {
@@ -68,23 +67,18 @@ const message = computed(() => {
   return '';
 });
 
-const handleCancel = () => {
+const handleRetry = () => {
   if (photo.value) {
     URL.revokeObjectURL(photo.value);
     photo.value = '';
   }
   blob = null;
-  destroyStream();
-  emit('cancel');
 };
 
-const handleRetry = async () => {
-  URL.revokeObjectURL(photo.value);
-  photo.value = '';
-  blob = null;
-  // 切换回video时重新调整尺寸
-  await nextTick();
-  // resize();
+const handleCancel = () => {
+  handleRetry();
+  destroyStream();
+  emit('cancel');
 };
 
 const takeStream = async () => {
@@ -93,14 +87,7 @@ const takeStream = async () => {
   }
   errormsg.value = '';
   try {
-    // 使用4:3宽高比
-    const capturingTask: Promise<void> = navigator.mediaDevices.getUserMedia({
-      video: {
-        width: 960,
-        height: 720,
-        aspectRatio: 4 / 3,
-      },
-    }).then((mediaStream) => {
+    const capturingTask: Promise<void> = navigator.mediaDevices.getUserMedia({ video: true }).then((mediaStream) => {
       // 组件关闭后请求才返回，不能再把摄像头流挂到已失效的实例上。
       if (capturing !== capturingTask) {
         mediaStream.getTracks().forEach((track) => track.stop());
@@ -141,88 +128,43 @@ const destroyStream = () => {
   stream.value = null;
 };
 
-const takePhotoHandle = (): Promise<Blob> => new Promise((resolve) => {
-  const canvas = document.createElement('canvas');
+const takePhoto = () => {
+  const source = stream.value;
   const video = videoDom.value;
-  const { width, height } = video;
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
-  ctx.drawImage(video, 0, 0, width, height);
-  canvas.toBlob((blob) => resolve(blob!), 'image/jpg', 1);
-});
+  if (!source || !video || video.readyState < video.HAVE_CURRENT_DATA || encoding || photo.value) return;
+  const { videoWidth, videoHeight } = video;
+  if (!videoWidth || !videoHeight) return;
 
-const takePhoto = async () => {
-  blob = await takePhotoHandle();
-  photo.value = URL.createObjectURL(blob);
-  // 确保预览图片和video使用相同的尺寸
-  await nextTick();
-  resize();
+  const canvas = document.createElement('canvas');
+  const drawing = canvas.getContext('2d');
+  if (!drawing) return;
+  canvas.width = videoWidth;
+  canvas.height = videoHeight;
+  drawing.drawImage(video, 0, 0, videoWidth, videoHeight);
+  encoding = true;
+  canvas.toBlob((result) => {
+    encoding = false;
+    if (stream.value !== source || result?.type !== PHOTO_MIME) return;
+    blob = result;
+    photo.value = URL.createObjectURL(blob);
+  }, PHOTO_MIME, 1);
 };
 
 const sendImage = () => {
-  // 发送照片
-  context.message.sendFiles(
-    context.conversation.getOpenedConversation()!,
-    [new File([blob!], `screenshot-${Date.now()}.jpg`, { type: 'image/jpg' })],
-  );
-  // 清理资源
+  const conversation = context.conversation.getOpenedConversation();
+  if (!blob || !conversation) return;
+  context.message.sendFiles(conversation, [new File([blob], `screenshot-${Date.now()}.jpg`, { type: blob.type })]);
   handleCancel();
-  emit('cancel');
 };
 
-const resize = () => {
-  const video = videoDom.value;
-  const container = videoContainer.value;
-  const image = imageDom.value;
-  if (!container) return;
-
-  const { scrollWidth: width, scrollHeight: height } = container;
-  const aspectRatio = 4 / 3;
-  let videoWidth = width;
-  let videoHeight = width / aspectRatio;
-
-  // 如果高度超出容器，则按高度计算
-  if (videoHeight > height) {
-    videoHeight = height;
-    videoWidth = height * aspectRatio;
-  }
-
-  if (video) {
-    video.width = videoWidth;
-    video.height = videoHeight;
-  }
-  if (image) {
-    image.width = videoWidth;
-    image.height = videoHeight;
-  }
-  console.log('resize', videoWidth, videoHeight, videoDom.value, videoContainer.value);
-};
-
-onMounted(async () => {
-  isMounted = true;
+onMounted(() => {
   context.addEventListener(RCKitEvents.CONVERSATION_SELECTED, handleCancel);
-  window.addEventListener('resize', resize);
-  await takeStream();
-  if (!isMounted || !stream.value) return;
-  // 等待 DOM 尺寸计算完成
-  await nextTick();
-  if (!isMounted || !stream.value) return;
-  // 等待video加载完成后再调整尺寸
-  if (videoDom.value) {
-    videoDom.value.addEventListener('loadedmetadata', resize);
-  }
-  resize();
+  takeStream();
 });
 
 onUnmounted(() => {
-  isMounted = false;
   context.removeEventListener(RCKitEvents.CONVERSATION_SELECTED, handleCancel);
-  window.removeEventListener('resize', resize);
-  if (videoDom.value) {
-    videoDom.value.removeEventListener('loadedmetadata', resize);
-  }
-  // 组件卸载时确保清理摄像头流
+  handleRetry();
   destroyStream();
 });
 </script>

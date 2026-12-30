@@ -1,0 +1,83 @@
+/* 语音转文字状态样式 */
+.rc-kit-stt-status {
+  padding: 9px;
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 18px;
+  word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #E3E7EF;
+}
+
+.rc-kit-stt-status-right {
+  align-items: flex-end;
+  border-radius: 8px;
+}
+
+.rc-kit-stt-converting {
+  display: flex;
+  align-items: center;
+}
+
+.rc-kit-stt-loading {
+  display: block;
+  font-size: 0;
+  color: #000;
+  width: 54px;
+}
+
+.rc-kit-stt-loading .rc-kit-stt-loading-dot {
+  display: inline-block;
+  float: none;
+  background-color: currentColor;
+  border: 0 solid currentColor;
+  width: 6px;
+  height: 6px;
+  margin: 4px;
+  border-radius: 100%;
+  animation: ball-pulse 1s ease infinite;
+}
+
+.rc-kit-stt-loading .rc-kit-stt-loading-dot:nth-child(1) {
+  animation-delay: -200ms;
+}
+
+.rc-kit-stt-loading .rc-kit-stt-loading-dot:nth-child(2) {
+  animation-delay: -100ms;
+}
+
+.rc-kit-stt-loading .rc-kit-stt-loading-dot:nth-child(3) {
+  animation-delay: 0ms;
+}
+
+@keyframes ball-pulse {
+  0%, 80%, 100% {
+    transform: scale(0);
+    opacity: 0.5;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.rc-kit-stt-error {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rc-kit-stt-error-text {
+  color: #1D2129;
+}
+
+.rc-kit-stt-success {
+  color: #333333;
+  min-height: 18px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  display: block;
+}

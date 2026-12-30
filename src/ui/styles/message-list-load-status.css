@@ -1,0 +1,172 @@
+.rc-kit-list-load-status {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 0 14px;
+  background: #FFFFFF;
+}
+
+.rc-kit-list-load-status-loading {
+  display: flex;
+  min-height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: #7C838E;
+  font-size: 18px;
+  line-height: 28.6px;
+}
+
+.rc-kit-list-load-status-loading-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.rc-kit-list-load-status-loading-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  animation: rc-kit-list-load-status-spin 1s linear infinite;
+}
+
+.rc-kit-list-load-status-failed {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: 1fr auto 2fr;
+  justify-items: center;
+  color: #7C838E;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rc-kit-list-load-status-failed-content {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.rc-kit-list-load-status-illustration {
+  width: 95px;
+  height: 75px;
+}
+
+.rc-kit-list-load-status-failed-message {
+  text-align: center;
+}
+
+.rc-kit-list-load-status-failed button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  margin-left: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.rc-kit-list-load-status-failed button:hover {
+  background: #F3F5FA;
+}
+
+.rc-kit-list-load-status-failed button img {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.rc-kit-list-pagination-status {
+  position: absolute;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border-radius: 16px;
+  background: #FFFFFFF2;
+  box-shadow: 0 2px 8px #00000014;
+  color: #7C838E;
+  font-size: 12px;
+  line-height: 18px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.rc-kit-list-pagination-status-top {
+  top: 8px;
+}
+
+.rc-kit-list-pagination-status-bottom {
+  bottom: 8px;
+}
+
+.rc-kit-list-pagination-status-inline {
+  position: relative;
+  left: auto;
+  top: auto;
+  bottom: auto;
+  transform: none;
+  box-shadow: none;
+}
+
+.rc-kit-list-pagination-status-spinner {
+  display: block;
+  width: 16px;
+  height: 16px;
+  animation: rc-kit-list-load-status-spin 1s linear infinite;
+}
+
+.rc-kit-list-pagination-status-failed {
+  pointer-events: auto;
+}
+
+.rc-kit-list-pagination-status-failed button {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.rc-kit-list-pagination-status-failed button:hover {
+  background: #F3F5FA;
+}
+
+.rc-kit-list-pagination-status-failed button img {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.rc-kit-list-pagination-status-failed button:focus-visible {
+  outline: 2px solid #0047FF;
+  outline-offset: 1px;
+}
+
+@keyframes rc-kit-list-load-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

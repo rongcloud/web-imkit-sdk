@@ -9,21 +9,29 @@
           <span class="reply-prefix">{{ reply }}:</span>
           <span class="desc-text">{{ props.previewText }}</span>
           <span v-if="isEdited" class="edited">({{ $tt('message.edit.edited') }})</span>
-          <img class="thumbnail" v-if="props.thumbnail" :src="props.thumbnail">
+          <img v-if="props.thumbnail" :key="props.thumbnail" class="thumbnail"
+            :src="thumbnailUrl" :alt="thumbnailUrl === imageLoadFailedUrl ? imageLoadFailedText : ''" @error="handleThumbnailError">
         </div>
       </div>
     </div>
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { getSuccessfulEditTimestamp } from '@lib/modules/message-editing';
+import { imageLoadFailedText, imageLoadFailedUrl } from '@lib/ui/image-load-failed';
 import { $t, $tt } from '../../i18n-vue';
 import { MULTI_CHOICE_MENU_CANCEL_ICON, MULTI_CHOICE_MENU_CANCEL_HOVER_ICON } from '../../../assets';
 import { IRCKitReplyPreviewBarComponentProps } from './IRCKitReplyPreviewBarComponentProps';
 
 const props = defineProps<IRCKitReplyPreviewBarComponentProps>();
 const isHovered = ref(false);
+const loadFailed = ref(false);
+const thumbnailUrl = computed(() => (loadFailed.value ? imageLoadFailedUrl.value : props.thumbnail));
+
+watch(() => props.thumbnail, () => { loadFailed.value = false; });
+
+const handleThumbnailError = () => { loadFailed.value = true; };
 
 const reply = computed(() => $t('input.reply.prefix').value + props.username);
 const isEdited = computed(() => !!getSuccessfulEditTimestamp(props.message));

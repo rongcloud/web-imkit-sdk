@@ -59,6 +59,7 @@ export class RCKitStore {
     this._commands.set(RCKitCommand.MESSAGE_REACTION_ENABLED, false);
     this._commands.set(RCKitCommand.SHOW_MESSAGE_REACT_USERS, false);
     this._commands.set(RCKitCommand.MESSAGE_EDIT_ENABLED, false);
+    this._commands.set(RCKitCommand.THREAD_MESSAGE_ENABLED, false);
   }
 
   /**

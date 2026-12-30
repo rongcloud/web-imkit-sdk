@@ -3,6 +3,7 @@ import {
   IConversationOption,
   SentStatus,
   MessageType,
+  ImageType,
   IInformationNotificationMessageContent,
   getCurrentUserId, RCConnectionStatus,
 } from '@rongcloud/imlib-next';
@@ -13,9 +14,10 @@ import {
 import { IRCKitCachedConversation } from '@lib/modules/conversation/IRCKitCachedConversation';
 import { isSameConversation } from '@lib/helper';
 import { createAuthorizedDownloadMessage } from '@lib/helper/download';
+import { getImageV2Resource, getImageV2ResourceUrl } from '@lib/helper/image-v2';
 import { RCKitEvent } from '@lib/core/RCKitEvent';
 import {
-  ConnectionStatusChangeEvent, ConversationSelectedEvent, DeleteMessageModalEvent, EventDefined, ForwardingEvent, InnerEvent, RCKitEvents, RCKitModalBtnType, RCKitModalForwardingType,
+  ConnectionStatusChangeEvent, ConversationSelectedEvent, DeleteMessageModalEvent, EventDefined, ForwardingEvent, InnerEvent, IRCKitConversationIconClick, MessagesDeletedEvent, RCKitEvents, RCKitModalBtnType, RCKitModalForwardingType,
 } from '@lib/core/EventDefined';
 import { RCKIT_ENV_KEYS } from '@lib/constants';
 import { IRCKitGroupMemberProfile } from '@lib/modules/appdata/GroupCache';
@@ -27,8 +29,9 @@ import {
   $has, $t, $tt, lang,
 } from '../i18n-vue';
 import { InnerComponentTag } from '../component';
-import { InnerProviderTag } from '.';
+import { InnerProviderTag } from './provider-tags';
 import { RCKitCommand } from '../../enums/RCKitCommand';
+import { LogTag } from '../../enums/LogTag';
 import { IRCKitReplyPreviewBarComponentProps } from '../override-able';
 import {
   resolveCustomMessageBubbleContentLayout,
@@ -91,6 +94,38 @@ export const conversationBarTitle = ref<string | undefined>(undefined);
  * 已打开的会话
  */
 export const openedConversation = ref<IRCKitCachedConversation | null>(null);
+
+export interface IRCKitOpenedThread {
+  conversation: IRCKitCachedConversation;
+  rootMessageUId: string;
+  anchorMessageUId: string;
+  anchorSentTime: number;
+  initialRootMessage?: IRCKitCachedMessage;
+  requestId: number;
+}
+
+/** 当前打开中的线程详情，线程消息列表接入前仅维护导航状态。 */
+export const openedThread = ref<IRCKitOpenedThread | null>(null);
+let threadRequestId = 0;
+
+export const openThread = (message: IRCKitCachedMessage): void => {
+  const rootMessageUId = message.threadInfo?.parentId || message.messageUId;
+  if (!openedConversation.value || !rootMessageUId) {
+    return;
+  }
+  openedThread.value = {
+    conversation: { ...openedConversation.value },
+    rootMessageUId,
+    anchorMessageUId: message.messageUId,
+    anchorSentTime: message.sentTime,
+    initialRootMessage: message.threadInfo?.parentId ? undefined : message,
+    requestId: ++threadRequestId,
+  };
+};
+
+export const closeThread = (): void => {
+  openedThread.value = null;
+};
 /**
  * 编辑框的 DOM 元素，草稿和重新编辑功能需要对编辑框的内容进行获取或者设置
  */
@@ -152,6 +187,7 @@ const _onConversationSelected = async (evt: ConversationSelectedEvent) => {
   const conversation = evt.data?.conversation;
   // 更新缓存
   openedConversation.value = conversation || null;
+  openedThread.value = null;
   unreadCountBottom.value = conversation?.unreadCount || 0;
   // 索引只属于当前打开的群，切换会话时必须同步清理，避免异步渲染读取上个群的数据。
   selectedGroupMembers.value.length = 0;
@@ -230,11 +266,12 @@ export const getGroupMemberDisplayName = (userId: string): string => {
 const resetProviderState = (): void => {
   conversationListGeneration += 1;
   conversationListHasMore.value = false;
-  loadingMoreConversations = false;
+  conversationListPaginationStatus.value = 'idle';
   sttStatusMap.value = {};
   sttTextMap.value = {};
   sttHiddenMap.value = {};
   sttErrorCodeMap.value = {};
+  openedThread.value = null;
   resetUserCacheState({
     openedConversation,
     conversationList,
@@ -290,12 +327,13 @@ export function initProviderContext(context: RCKitContext): void {
   _overrideAbleComponentTags = {};
   conversationList.value = context.conversation.getCachedConversationList();
   conversationListHasMore.value = conversationList.value.length >= 30;
+  conversationListPaginationStatus.value = 'idle';
 
   addProviderContextListener(context, RCKitEvents.CONVERSATION_SELECTED, _onConversationSelected);
   // 会话列表还供转发弹窗使用，数据和未读数同步不能依赖 H5 会话列表是否挂载。
   addProviderContextListener(context, InnerEvent.CONVERSATION_LIST_RESET, (e) => {
     conversationListGeneration += 1;
-    loadingMoreConversations = false;
+    conversationListPaginationStatus.value = 'idle';
     conversationList.value.splice(0, conversationList.value.length, ...e.data);
     conversationListHasMore.value = e.data.length >= 30;
     e.data.forEach(syncOpenedConversation);
@@ -389,15 +427,17 @@ export const logger = (): ILogger => {
  */
 export const conversationList = ref<IRCKitCachedConversation[]>([]);
 export const conversationListHasMore = ref(false);
+export const conversationListPaginationStatus = ref<'idle' | 'loading' | 'failed'>('idle');
 let conversationListGeneration = 0;
-let loadingMoreConversations = false;
 
-export const loadMoreConversations = async (): Promise<void> => {
-  if (!conversationListHasMore.value || loadingMoreConversations) return;
+export const loadMoreConversations = async (retry = false): Promise<void> => {
+  if (!conversationListHasMore.value
+    || conversationListPaginationStatus.value === 'loading'
+    || (conversationListPaginationStatus.value === 'failed' && !retry)) return;
   const context = ctx();
   const generation = conversationListGeneration;
   const lastConversation = conversationList.value[conversationList.value.length - 1] || null;
-  loadingMoreConversations = true;
+  conversationListPaginationStatus.value = 'loading';
   try {
     const { hasMore, code, list } = await context.conversation.getMoreConversationList(lastConversation);
     if (_providerContextOwner !== context || generation !== conversationListGeneration) return;
@@ -405,10 +445,17 @@ export const loadMoreConversations = async (): Promise<void> => {
       const additions = list.filter((item) => !conversationList.value.some((current) => isSameConversation(item, current)));
       conversationList.value.push(...additions);
       conversationListHasMore.value = hasMore;
+      conversationListPaginationStatus.value = 'idle';
+    } else {
+      conversationListPaginationStatus.value = 'failed';
     }
+  } catch (error) {
+    if (_providerContextOwner !== context || generation !== conversationListGeneration) return;
+    conversationListPaginationStatus.value = 'failed';
+    context.logger.warn(LogTag.A_READY_O, `conversation list pagination failed: ${String(error)}`);
   } finally {
     if (_providerContextOwner === context && generation === conversationListGeneration) {
-      loadingMoreConversations = false;
+      if (conversationListPaginationStatus.value === 'loading') conversationListPaginationStatus.value = 'idle';
     }
   }
 };
@@ -418,6 +465,35 @@ export const sttStatusMap = ref<Record<string, 'converting' | 'success' | 'error
 export const sttTextMap = ref<Record<string, string>>({});
 export const sttHiddenMap = ref<Record<string, boolean>>({});
 export const sttErrorCodeMap = ref<Record<string, ErrorCode>>({});
+
+export const getSpeechToTextStatus = (messageUId: string): 'converting' | 'success' | 'error' | undefined => {
+  if (!messageUId || sttHiddenMap.value[messageUId]) return undefined;
+  return sttStatusMap.value[messageUId]
+    ?? (ctx().speechToTextStore.hasConverted(messageUId) ? 'success' : undefined);
+};
+
+export const showSpeechToText = async (message: IRCKitCachedMessage): Promise<void> => {
+  const { messageUId } = message;
+  if (message.messageType !== MessageType.HQ_VOICE || !messageUId) return;
+  const store = ctx().speechToTextStore;
+  delete sttHiddenMap.value[messageUId];
+  delete sttErrorCodeMap.value[messageUId];
+  if (store.hasConverted(messageUId)) {
+    sttTextMap.value[messageUId] = store.getSTTText(messageUId) ?? '';
+    sttStatusMap.value[messageUId] = 'success';
+    return;
+  }
+  sttStatusMap.value[messageUId] = 'converting';
+  await store.requestForMessage(message);
+};
+
+export const hideSpeechToText = (messageUId: string): void => {
+  if (!messageUId) return;
+  sttHiddenMap.value[messageUId] = true;
+  delete sttStatusMap.value[messageUId];
+  delete sttTextMap.value[messageUId];
+  delete sttErrorCodeMap.value[messageUId];
+};
 
 /**
  * 消息列表数据
@@ -438,6 +514,26 @@ export const selectReplyMessage = (message: IAReceivedMessage): void => {
 };
 
 export const getReplyMessageSelectionId = (): number => replyMessageSelectionId;
+
+const deletedReplyAlertEvents = new WeakMap<MessagesDeletedEvent, Set<string>>();
+
+/** 主输入框和话题输入框共用一次同一删除事件的回复提示。 */
+export const shouldShowDeletedReplyAlert = (
+  event: MessagesDeletedEvent,
+  message: Pick<IRCKitCachedMessage, 'messageUId' | 'transactionId'>,
+): boolean => {
+  const key = message.messageUId
+    ? `uid:${message.messageUId}`
+    : `transaction:${message.transactionId}`;
+  let alertedMessages = deletedReplyAlertEvents.get(event);
+  if (!alertedMessages) {
+    alertedMessages = new Set<string>();
+    deletedReplyAlertEvents.set(event, alertedMessages);
+  }
+  if (alertedMessages.has(key)) return false;
+  alertedMessages.add(key);
+  return true;
+};
 
 /**
  * 获取消息描述，若为文本消息，则直接返回文本内容，否则返回消息类型的简短描述
@@ -573,13 +669,16 @@ export const initModalListener = (ctx: RCKitContext): void => {
         ctx.emit(new RCKitEvent(RCKitEvents.DOWNLOAD_LINK_EVENT, message));
       }
     });
-    const url = e.data.content?.sightUrl || e.data.content?.imageUri || e.data.content?.remoteUrl || e.data.content?.fileUrl;
+    const { content, messageType } = e.data;
+    const url = messageType === MessageType.IMAGE_V2
+      ? getImageV2ResourceUrl(getImageV2Resource(content, ImageType.LARGE))
+      : content?.sightUrl || content?.imageUri || content?.remoteUrl || content?.fileUrl;
     element.setAttribute('url', url);
     element.setAttribute('user-id', e.data.senderUserId);
     element.setAttribute('sent-time', `${e.data.sentTime}`);
-    element.setAttribute('message-type', `${e.data.messageType}`);
+    element.setAttribute('message-type', messageType);
     element.setAttribute('message-uid', `${e.data.messageUId}`);
-    element.setAttribute('content', `${e.data.content.content}`);
+    element.setAttribute('content', content?.content ?? '');
     appendChild(ctx, element);
   });
 
@@ -700,6 +799,10 @@ const messageComponentDefinitions: Record<string, IMessageComponentDefinition> =
     InnerComponentTag.IMAGE_MESSAGE,
     MessageBubbleContentLayout.ADAPTIVE,
   ),
+  [MessageType.IMAGE_V2]: createMessageComponentDefinition(
+    InnerComponentTag.IMAGE_V2_MESSAGE,
+    MessageBubbleContentLayout.ADAPTIVE,
+  ),
   [MessageType.SIGHT]: createMessageComponentDefinition(
     InnerComponentTag.SIGHT_MESSAGE,
     MessageBubbleContentLayout.ADAPTIVE,
@@ -774,6 +877,43 @@ export const regMessageTypeComponentTag = (
 
 export const getMessageComponentTag = (messageType: string): string => messageComponentDefinitions[messageType]?.tag || 'rc-unsupported-message';
 
+export const handleMessageAvatarClick = (
+  context: RCKitContext,
+  message: IAReceivedMessage,
+  profile: IRCKitConversationIconClick['profile'],
+): void => {
+  const { conversationType, targetId, channelId } = message;
+  context.emit(new RCKitEvent(RCKitEvents.CONVERSATION_ICON_CLICK, {
+    conversation: { conversationType, targetId, channelId },
+    profile,
+  }), 2);
+};
+
+export const handleMessageBubbleClick = (context: RCKitContext, message: IRCKitCachedMessage): void => {
+  const { messageType, sentStatus } = message;
+  if (sentStatus === SentStatus.SENDING || sentStatus === SentStatus.FAILED) return;
+
+  switch (messageType) {
+    case MessageType.SIGHT:
+    case MessageType.IMAGE:
+    case MessageType.IMAGE_V2:
+    case MessageType.GIF:
+      if (messageType === MessageType.SIGHT) context.audioPlayer.pause();
+      context.emit(new RCKitEvent(RCKitEvents.MEDIA_MESSAGE_MODAL_EVENT, message));
+      break;
+    case MessageType.COMBINE:
+    case MessageType.COMBINE_V2:
+      context.emit(new RCKitEvent(RCKitEvents.COMBINE_MESSAGE_MODAL_EVENT, message));
+      break;
+    default:
+      break;
+  }
+};
+
+export const handleMessageLinkClick = (context: RCKitContext, event: CustomEvent): void => {
+  context.emit(new RCKitEvent(RCKitEvents.MESSAGE_LINK_CLICK, event.detail[0]));
+};
+
 export const getMessageBubbleContentLayout = (
   messageType: string,
 ): MessageBubbleContentLayout => messageComponentDefinitions[messageType]?.bubbleContentLayout
@@ -798,8 +938,9 @@ export const forwarding = async (forwardType: RCKitModalForwardingType, messages
   const { userId, userCacheGeneration } = context;
   // 弹窗确认
   const evt: ForwardingEvent = new RCKitEvent(RCKitEvents.FORWARDING_EVENT, forwardType);
+  const result = evt.awaitResult();
   context.emit(evt);
-  const { type, list } = await evt.awaitResult();
+  const { type, list } = await result;
   if (
     _providerContextOwner !== context
     || context.userId !== userId
@@ -849,8 +990,9 @@ export const handleDeleteMessage = async (messages: IAReceivedMessage[]): Promis
   // 弹窗确认弹窗，允许业务层自定义弹窗
   const context = ctx();
   const evt: DeleteMessageModalEvent = new RCKitEvent(RCKitEvents.DELETE_MESSAGE_MODAL_EVENT, { messages });
+  const result = evt.awaitResult();
   context.emit(evt);
-  const { type } = await evt.awaitResult();
+  const { type } = await result;
 
   if (_providerContextOwner !== context || type === RCKitModalBtnType.CANCEL) {
     // 取消删除
@@ -931,8 +1073,9 @@ export const getMessageDigest = (message: IRCKitCachedMessage | null): string =>
     MessageType.COMBINE,
     MessageType.COMBINE_V2,
   ];
-  if (messageTypes.includes(messageType)) {
-    const name = `message-type.${messageType}` as keyof IRCKitLanguageEntries;
+  const digestMessageType = messageType === MessageType.IMAGE_V2 ? MessageType.IMAGE : messageType;
+  if (messageTypes.includes(digestMessageType)) {
+    const name = `message-type.${digestMessageType}` as keyof IRCKitLanguageEntries;
     return $tt(name);
   }
 

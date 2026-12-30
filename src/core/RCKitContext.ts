@@ -274,8 +274,9 @@ export class RCKitContext extends EventDispatcher<EventDefined> {
    */
   public confirm(msgkey: keyof IRCKitLanguageEntries, ...args: Array<string | number>): Promise<boolean> {
     const evt: ConfirmEvent = new RCKitEvent(RCKitEvents.CONFIRM_EVENT, this.i18n.format(msgkey, ...args));
+    const result = evt.awaitResult();
     this.emit(evt);
-    return evt.awaitResult();
+    return result;
   }
 
   /**
@@ -285,20 +286,20 @@ export class RCKitContext extends EventDispatcher<EventDefined> {
    * - 0. (default)优先向业务层派发，业务层弱拦截后，将停止向 SDK 内部继续传递
    * - 1. 向业务派发，同时向 SDK 内部派发，不受业务拦截影响，同时也不接收业务层的事件处理结果
    * - 2. 仅向业务层派发，SDK 内部不处理
+   * @returns 业务监听器同步调用 `preventDefault()` 时返回 `false`，否则返回 `true`
    */
-  emit<K extends keyof EventDefined>(event: EventDefined[K], mode: 0 | 1 | 2 = 0): void {
+  emit<K extends keyof EventDefined>(event: EventDefined[K], mode: 0 | 1 | 2 = 0): boolean {
     // 对业务层派发的事件，使用 clone 复制实例
     const tmpEvent = event.clone(mode !== 0);
-    // 立即执行监听器函数，避免 event.isDefaultPrevented() 无法获取到正确的值
+    // 同步执行监听器，从业务层收到的事件副本读取拦截状态。
     this._emittor.dispatch(tmpEvent, false);
+    const defaultPrevented = tmpEvent.isDefaultPrevented();
 
-    if (mode === 2 || (mode === 0 && tmpEvent.isDefaultPrevented())) {
-      // 若业务层已拦截事件，则统一不再向 SDK 内部派发，避免各模块分散处理引发混乱
-      return;
+    if (mode !== 2 && (mode === 1 || !defaultPrevented)) {
+      this.dispatch(event);
     }
 
-    // 将原始数据在 SDK 内部分发
-    this.dispatch(event);
+    return !defaultPrevented;
   }
 
   /**

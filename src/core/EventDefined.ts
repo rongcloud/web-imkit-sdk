@@ -1,7 +1,9 @@
 import { ErrorCode, IConversationOption, RCConnectionStatus } from '@rongcloud/engine';
 import { IRCKitCachedConversation } from '@lib/modules/conversation/IRCKitCachedConversation';
 import { IRCKitCachedMessage } from '@lib/modules/MessageDataModule';
-import { IAReceivedMessage, BaseMessage, ISendMessageOptions } from '@rongcloud/imlib-next';
+import {
+  IAReceivedMessage, BaseMessage, ISendMessageOptions, IMessageReactionEventData, ReadReceiptInfoV5,
+} from '@rongcloud/imlib-next';
 import { ICacheUserProfile } from '@lib/modules/appdata/UserCache';
 import { ICacheGroupProfile, IRCKitGroupMemberProfile } from '@lib/modules/appdata/GroupCache';
 import { ICacheSystemProfile } from '@lib/modules/appdata/SystemCache';
@@ -30,8 +32,12 @@ export interface IRCKitConversationMenuItemClick {
   conversation: IRCKitCachedConversation
 }
 export interface IRCKitInputMenuItemClick {
+  /** 输入菜单项 ID */
   id: string
+  /** 会话数据 */
   conversation: IRCKitCachedConversation
+  /** 仅从话题详情触发时存在，可直接作为公开 sendMessage 的 options。 */
+  threadOptions?: Pick<ISendMessageOptions, 'parentId' | 'hideInConversation' | 'quoteInfo'>;
 }
 export interface IRCKitConversationIconClick {
   conversation: IConversationOption
@@ -123,10 +129,32 @@ export type ConversationItemOrderChangeEvent = RCKitEvent<'CONVERSATION_ITEM_ORD
 export type ConversationListItemChangeEvent = RCKitEvent<'CONVERSATION_ITEM_CHANGE', IRCKitCachedConversation[]>;
 export type ConversationItemRemoveEvent = RCKitEvent<'CONVERSATIN_ITEM_REMOVE', IRCKitCachedConversation[]>;
 export type MessageStateChangeEvent = RCKitEvent<'MESSAGE_STATE_CHANGE', IRCKitCachedMessage[]>;
+export type MessageReadReceiptInfoV5ChangeEvent = RCKitEvent<
+  'MESSAGE_READ_RECEIPT_INFO_V5_CHANGE',
+  ReadReceiptInfoV5[]
+>;
+export type ThreadMessageModifiedEvent = RCKitEvent<'THREAD_MESSAGE_MODIFIED', IAReceivedMessage>;
 export type InsertNewMessagesEvent = RCKitEvent<'INSERT_NEW_MESSAGES', IRCKitCachedMessage[]>;
+export type ThreadMessageReactionChangeEvent = RCKitEvent<'THREAD_MESSAGE_REACTION_CHANGE', IMessageReactionEventData[]>;
+export interface IThreadMessageChangePayload {
+  messages: IRCKitCachedMessage[];
+  /** 发起发送的详情，用于清理对应输入框的引用。 */
+  requestId?: number;
+  /** 失败发生时打开的详情。null 表示没有详情接收失败回显。 */
+  failureRequestId?: number | null;
+  /** 收到的隐藏回复只通知当前话题详情，详情需遵守当前滚动位置更新。 */
+  received?: boolean;
+  /** 通过 insertMessage 本地插入的回复，不计入服务端回复数。 */
+  inserted?: boolean;
+}
+export type ThreadMessageChangeEvent = RCKitEvent<
+  'THREAD_MESSAGE_CHANGE',
+  IRCKitCachedMessage[] | IThreadMessageChangePayload
+>;
 export type RecvNewMessagesEvent = RCKitEvent<'RECV_NEW_MESSAGES', IRCKitCachedMessage[]>;
 export type FileUploadProgressEvent = RCKitEvent<'FILE_UPLOAD_PROGRESS', {
   message: IRCKitCachedMessage,
+  threadRequestId?: number;
   /**
    * 上传进度，与 msg.progress 一致
    */
@@ -135,6 +163,7 @@ export type FileUploadProgressEvent = RCKitEvent<'FILE_UPLOAD_PROGRESS', {
 export type MessagesDeletedEvent = RCKitEvent<'MESSAGES_DELETED', IRCKitDeleteMessageData[]>;
 export type BeforeSystemConversationOpenEvent = RCKitEvent<'BEFORE_SYSTEM_CONVERSATION_OPEN', IRCKitCachedConversation>;
 
+/** 图片 V2 的下载地址为鉴权后的大图，事件数据同时通过 content.imageUri 提供该地址。 */
 export type DownloadLinkEvent = RCKitEvent<'DOWNLOAD_LINK_EVENT', IRCKitCachedMessage>;
 export type FileSendFailedEvent = RCKitEvent<'FILE_SEND_FAILED_EVENT', File[]>;
 
@@ -375,6 +404,10 @@ export interface EventDefined {
    * 插入新消息，UI 和各数据模块可根据该事件处理 UI 变更
    */
   INSERT_NEW_MESSAGES: InsertNewMessagesEvent,
+  THREAD_MESSAGE_CHANGE: ThreadMessageChangeEvent,
+  THREAD_MESSAGE_REACTION_CHANGE: ThreadMessageReactionChangeEvent,
+  THREAD_MESSAGE_MODIFIED: ThreadMessageModifiedEvent,
+  MESSAGE_READ_RECEIPT_INFO_V5_CHANGE: MessageReadReceiptInfoV5ChangeEvent,
   /**
    * 消息状态变更事件，一般为发送状态变更，或文件上传进度变更等
    */
@@ -453,6 +486,10 @@ export enum InnerEvent {
   CONVERSATIN_ITEM_REMOVE = 'CONVERSATIN_ITEM_REMOVE',
   MESSAGE_STATE_CHANGE = 'MESSAGE_STATE_CHANGE',
   INSERT_NEW_MESSAGES = 'INSERT_NEW_MESSAGES',
+  THREAD_MESSAGE_CHANGE = 'THREAD_MESSAGE_CHANGE',
+  THREAD_MESSAGE_REACTION_CHANGE = 'THREAD_MESSAGE_REACTION_CHANGE',
+  THREAD_MESSAGE_MODIFIED = 'THREAD_MESSAGE_MODIFIED',
+  MESSAGE_READ_RECEIPT_INFO_V5_CHANGE = 'MESSAGE_READ_RECEIPT_INFO_V5_CHANGE',
   FILE_UPLOAD_PROGRESS = 'FILE_UPLOAD_PROGRESS',
   LANGUAGE_CHANGE = 'LANGUAGE_CHANGE',
   AUDIO_PLAY_EVENT = 'AUDIO_PLAY_EVENT',

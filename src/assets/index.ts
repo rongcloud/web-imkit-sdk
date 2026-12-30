@@ -41,6 +41,7 @@ import MsgMenuSTTIcon from './icon/message-menu/stt.svg?raw';
 import MsgMenuCancelSTTIcon from './icon/message-menu/stt-cancel.svg?raw';
 import MsgMenuRecallIcon from './icon/message-menu/recall.svg?raw';
 import MsgMenuEditIcon from './icon/message-menu/edit.svg?raw';
+import MsgMenuThreadIcon from './icon/message-menu/thread.svg?raw';
 import FileMessageIcon from './icon/message/file-message.svg?raw';
 
 import FileTypeAudioIcon from './icon/message/file-type/audio.svg?raw';
@@ -68,7 +69,6 @@ import MultiChoiceMenuCancelIcon from './icon/multi-choice-menu-cancel.svg?raw';
 // import CombineSelfIcon from './icon/message/combine-self.svg?raw';
 import AudioStopIcon from './icon/message/audio-stop.svg?raw';
 import AudioRunIcon from './icon/message/audio-run.svg?raw';
-import ImageFailed from './icon/message/image-failed.svg?raw';
 import PlayIcon from './icon/message/play.svg?raw';
 
 import SentStatusFailedIcon from './icon/message/status-failed.svg?raw';
@@ -79,6 +79,9 @@ import SentStatusUnreadChatIcon from './icon/message/status-unread-chat.svg?raw'
 import SentStatusSendingChatIcon from './icon/message/status-sending-chat.svg?raw';
 import MessageEditUpdatingIcon from './icon/message/edit-updating.svg?raw';
 import MessageEditFailedIcon from './icon/message/edit-failed.svg?raw';
+import ThreadLoadFailedIcon from './icon/message/thread-load-failed.svg?raw';
+import ThreadRetryIcon from './icon/message/thread-retry.svg?raw';
+import ThreadTextExpandIcon from './icon/message/thread-text-expand.svg?raw';
 import HoverMenuIcon from './icon/hover-menu.svg?raw';
 import HoverReactionIcon from './icon/hover-reaction.svg?raw';
 
@@ -229,6 +232,7 @@ export const TAKE_PHOTO_SEND_ICON = URL.createObjectURL(new Blob([takePhotoSendI
 export const MSG_MENU_DEELTE_ICON = URL.createObjectURL(new Blob([MsgMenuDeleteIcon], { type: 'image/svg+xml' }));
 export const MSG_MENU_COPY_ICON = URL.createObjectURL(new Blob([MsgMenuCopyIcon], { type: 'image/svg+xml' }));
 export const MSG_MENU_REPLY_ICON = URL.createObjectURL(new Blob([MsgMenuReplyIcon], { type: 'image/svg+xml' }));
+export const MSG_MENU_THREAD_ICON = URL.createObjectURL(new Blob([MsgMenuThreadIcon], { type: 'image/svg+xml' }));
 export const MSG_MENU_REACTIONS_ICON = URL.createObjectURL(new Blob([MsgMenuReactionsIcon], { type: 'image/svg+xml' }));
 export const MSG_MENU_SELECT_ICON = URL.createObjectURL(new Blob([MsgMenuSelectIcon], { type: 'image/svg+xml' }));
 export const MSG_MENU_FORWARD_ICON = URL.createObjectURL(new Blob([MsgMenuForwardIcon], { type: 'image/svg+xml' }));
@@ -289,7 +293,6 @@ export const MULTI_CHOICE_MENU_CANCEL_HOVER_ICON = URL.createObjectURL(new Blob(
 // export const COMBINE_SELF_ICON = URL.createObjectURL(new Blob([CombineSelfIcon], { type: 'image/svg+xml' }));
 export const AUDIO_STOP_ICON = URL.createObjectURL(new Blob([AudioStopIcon], { type: 'image/svg+xml' }));
 export const AUDIO_RUN_ICON = URL.createObjectURL(new Blob([AudioRunIcon], { type: 'image/svg+xml' }));
-export const IMAGE_FAILED = URL.createObjectURL(new Blob([ImageFailed], { type: 'image/svg+xml' }));
 export const PLAY_ICON = URL.createObjectURL(new Blob([PlayIcon], { type: 'image/svg+xml' }));
 
 export const SENT_STATUS_FAILED_ICON = URL.createObjectURL(new Blob([SentStatusFailedIcon], { type: 'image/svg+xml' }));
@@ -300,3 +303,6 @@ export const SENT_STATUS_UNREAD_CHAT_ICON = URL.createObjectURL(new Blob([SentSt
 export const SENT_STATUS_SENDING_CHAT_ICON = URL.createObjectURL(new Blob([SentStatusSendingChatIcon], { type: 'image/svg+xml' }));
 export const MESSAGE_EDIT_UPDATING_ICON = URL.createObjectURL(new Blob([MessageEditUpdatingIcon], { type: 'image/svg+xml' }));
 export const MESSAGE_EDIT_FAILED_ICON = URL.createObjectURL(new Blob([MessageEditFailedIcon], { type: 'image/svg+xml' }));
+export const THREAD_LOAD_FAILED_ICON = URL.createObjectURL(new Blob([ThreadLoadFailedIcon], { type: 'image/svg+xml' }));
+export const THREAD_RETRY_ICON = URL.createObjectURL(new Blob([ThreadRetryIcon], { type: 'image/svg+xml' }));
+export const THREAD_TEXT_EXPAND_ICON = URL.createObjectURL(new Blob([ThreadTextExpandIcon], { type: 'image/svg+xml' }));

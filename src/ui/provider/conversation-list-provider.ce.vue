@@ -43,9 +43,17 @@
           :style="{ height: `${bottomSpacerHeight}px` }"
         ></div>
 
-          <template v-if="loading">
-            <rc-conversation-loading></rc-conversation-loading>
-          </template>
+        <div v-if="loading" class="rc-conversation-pagination-footer">
+          <MessageListPaginationStatus
+            v-if="conversationListPaginationStatus !== 'idle'"
+            :status="conversationListPaginationStatus"
+            position="bottom"
+            inline
+            :message="$tt('list.pagination.load-failed')"
+            :retry-label="$tt('list.pagination.retry')"
+            @retry="retryConversationPagination">
+          </MessageListPaginationStatus>
+        </div>
       </div>
     </div>
   </rc-scrollbar-provider>
@@ -62,7 +70,7 @@ import { StatisticKey } from '@lib/modules/Statistic';
 import { InnerErrorCode } from '@lib/enums/RCKitCode';
 import {
   ctx, conversationList, openedConversation as opened, handleShowSentStatus, textarea, getMessageDigest,
-  conversationListHasMore as loading, loadMoreConversations as handleScrollLoading,
+  conversationListHasMore as loading, conversationListPaginationStatus, loadMoreConversations,
 } from './context';
 import { IRCKitCachedConversation } from '../../modules/conversation/IRCKitCachedConversation';
 import { $tt, $t } from '../i18n-vue';
@@ -73,6 +81,7 @@ import { RCKitEvent } from '../../core/RCKitEvent';
 import { isSameConversation, formatTime, isMobileDevice } from '../../helper';
 import { IRCKitLanguageEntries } from '../../languages';
 import { IRCKitCachedMessage } from '../../modules/MessageDataModule';
+import MessageListPaginationStatus from '../component/message-list-pagination-status.vue';
 
 const context = ctx();
 
@@ -118,6 +127,14 @@ const weeklist: Array<keyof IRCKitLanguageEntries> = [
   'time.format.satday',
 ];
 const emptyDesc = $t('conversation.list.empty.desc');
+
+const handleScrollLoading = (): void => {
+  if (conversationListPaginationStatus.value !== 'failed') loadMoreConversations();
+};
+
+const retryConversationPagination = (): void => {
+  loadMoreConversations(true);
+};
 
 const totalConversationListHeight = computed(() => {
   if (!conversationList.value.length) {
@@ -295,11 +312,7 @@ const handleConversationClick = async (item: IRCKitCachedConversation, e: MouseE
   if (item.conversationType === ConversationType.SYSTEM) {
     // 派发点击事件，允许业务层拦截
     const evt = new RCKitEvent(RCKitEvents.BEFORE_SYSTEM_CONVERSATION_OPEN, item);
-    context.emit(evt, 2);
-    if (evt.isDefaultPrevented()) {
-      // 业务已阻断，不再继续执行
-      return;
-    }
+    if (!context.emit(evt, 2)) return;
   } else {
     context.statistic(StatisticKey.CONVERSATION_LIST_ITEM_CLICK);
   }
@@ -392,6 +405,8 @@ onUnmounted(() => {
 </script>
 
 <style>
+@import '../styles/message-list-load-status.css';
+
 /* 让会话列表 provider 宿主作为块级容器参与布局 */
 :host {
   display: block;
@@ -428,6 +443,14 @@ onUnmounted(() => {
 .rc-conversation-list-spacer {
   width: 100%;
   flex: 0 0 auto;
+}
+
+.rc-conversation-pagination-footer {
+  display: flex;
+  width: 100%;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
 }
 
 /* 触摸小屏下禁用 iOS 长按的文本选择与链接/图片系统预览（callout），让自定义菜单接管 */

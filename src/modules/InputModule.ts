@@ -101,6 +101,7 @@ const cloneInputMenu = (menu: IRCKitInputMenu): IRCKitInputMenu => ({
         id: subItem.id,
         order: subItem.order,
         icon: subItem.icon,
+        hoverIcon: subItem.hoverIcon,
         filter: subItem.filter,
         submenu: subItem.submenu, // 支持多级菜单（虽然当前只实现二级）
       }))
@@ -231,6 +232,7 @@ export class InputModule extends RCKitModule {
   private readonly quoteEnableList: string[] = [
     MessageType.TEXT,
     MessageType.IMAGE,
+    MessageType.IMAGE_V2,
     MessageType.SIGHT,
     MessageType.FILE,
     MessageType.GIF,

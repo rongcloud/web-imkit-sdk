@@ -5,6 +5,12 @@ export enum RCKitCommand {
   /** 已发送消息编辑，默认关闭；编辑时限使用服务端配置。 */
   MESSAGE_EDIT_ENABLED = 'MESSAGE_EDIT_ENABLED',
   /**
+   * 话题消息功能开关，仅支持单聊和普通群聊，默认关闭。
+   * * true - 开启
+   * * false - 关闭（Default）
+   */
+  THREAD_MESSAGE_ENABLED = 'THREAD_MESSAGE_ENABLED',
+  /**
    * 显示打开的会话界面的链接状态提醒
    * * true - 显示（Default）
    * * false - 隐藏
@@ -47,7 +53,7 @@ export enum RCKitCommand {
    */
   DELETE_MESSAGES_WHILE_DELETE_CONVERSATION = 'DELETE_MESSAGES_WHILE_DELETE_CONVERSATION',
   /**
-   * 使用 V2 版本引用消息
+   * 使用 V2 版本引用消息。
    * * true - 开启
    * * false - 关闭（Default）
    * @since 5.38.0

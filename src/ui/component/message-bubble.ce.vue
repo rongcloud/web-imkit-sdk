@@ -2,10 +2,13 @@
   <div class="rc-message-bubble-root" :class="{'rc-message-bubble-align-right': props.align}">
     <p class="name" :class="{ align: props.align }">
       <span v-if="props.showname" class="nickname">{{ profile.nickname || profile.name }}</span>
-      <span class="time">{{ timeController(message.sentTime) }}</span>
+      <span class="time">{{ formatMessageTime(message.sentTime) }}</span>
     </p>
     <div class="message-content-wrapper">
-      <div class="message-body-wrapper" :style="bubbleColorStyle">
+      <div
+        class="message-body-wrapper"
+        :class="{ 'message-body-wrapper-with-thread-footer': props.hasThreadFooter }"
+        :style="bubbleColorStyle">
         <div v-if="props.hasQuote" class="message-quote-region">
           <slot name="quote"></slot>
         </div>
@@ -19,6 +22,9 @@
         </div>
         <div v-if="props.hasReactions" class="message-reactions-region">
           <slot name="reactions"></slot>
+        </div>
+        <div v-if="props.hasThreadFooter" class="message-thread-footer">
+          <slot name="thread-footer"></slot>
         </div>
       </div>
       <div class="message-actions-wrapper" :class="{
@@ -62,8 +68,7 @@ import { computed, ref } from 'vue';
 import {
   IAReceivedMessage, MessageDirection, MessageType, SentStatus,
 } from '@rongcloud/imlib-next';
-import { formatTime } from '../../helper';
-import { $tt } from '../i18n-vue';
+import { formatMessageTime } from '../message-time';
 import {
   HOVER_MENU_ICON, HOVER_MENU_ACTIVE_ICON,
   HOVER_REACTION_ICON, HOVER_REACTION_ACTIVE_ICON,
@@ -100,6 +105,7 @@ const props = defineProps<{
   contentLayout?: MessageBubbleContentLayout;
   hasQuote?: boolean;
   hasReactions?: boolean;
+  hasThreadFooter?: boolean;
 }>();
 
 const hasContentInset = computed(() => shouldInsetMessageBubbleContent(
@@ -120,52 +126,6 @@ const handleMenuClick = (e: MouseEvent) => {
 
 const handleReactionClick = (e: MouseEvent) => {
   emit('reaction-click', e);
-};
-
-const weekDays = [
-  'time.format.sunday',
-  'time.format.monday',
-  'time.format.tueday',
-  'time.format.wedday',
-  'time.format.thurday',
-  'time.format.friday',
-  'time.format.satday',
-];
-
-const timeController = (time: number) => {
-  const {
-    year, month, day, hour, minute, weekDay,
-  } = formatTime(time)!;
-  const now = new Date();
-  const msgDate = new Date(time);
-
-  const isToday = now.toDateString() === msgDate.toDateString();
-
-  if (isToday) {
-    return `${hour}:${minute}`;
-  }
-
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const isYesterday = yesterday.toDateString() === msgDate.toDateString();
-
-  if (isYesterday) {
-    return `${$tt('time.format.yesterday')} ${hour}:${minute}`;
-  }
-
-  const isThisYear = now.getFullYear() === msgDate.getFullYear();
-
-  if (isThisYear) {
-    const oneWeekAgo = new Date(now);
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-    if (msgDate > oneWeekAgo) {
-      // @ts-ignore
-      return `${$tt(weekDays[weekDay])} ${hour}:${minute}`;
-    }
-    return `${month}/${day} ${hour}:${minute}`;
-  }
-
-  return `${year}/${month}/${day}`;
 };
 </script>
 <style>
@@ -247,6 +207,18 @@ p {
   display: flex;
   align-items: flex-start;
   max-width: 100%;
+}
+
+.message-body-wrapper-with-thread-footer {
+  position: relative;
+}
+
+.message-thread-footer {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  z-index: 1;
 }
 
 .rc-message-bubble-align-right .message-content-wrapper {

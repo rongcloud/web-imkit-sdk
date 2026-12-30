@@ -8,7 +8,10 @@ import {
   MSG_MENU_RECALL_ICON,
   MSG_MENU_REACTIONS_ICON,
   MSG_MENU_EDIT_ICON,
+  MSG_MENU_THREAD_ICON,
 } from '../assets';
+import { RCKitCommand } from '../enums/RCKitCommand';
+import { isPrivOrGroupConversation } from '../helper';
 import { IRCKitCachedMessage } from './MessageDataModule';
 import { RCKitModule } from './RCKitModule';
 import { SpeechToTextStore } from './SpeechToTextStore';
@@ -36,6 +39,10 @@ export enum RCKitMessageMenuID {
   CANCEL_SPEECH_TO_TEXT = 'message.menu.item.cancel.speech.to.text',
   /** 撤回 */
   RECALL = 'message.menu.item.recall',
+  /** 创建话题 */
+  CREATE_THREAD = 'message.menu.item.create.thread',
+  /** 打开话题 */
+  OPEN_THREAD = 'message.menu.item.open.thread',
 }
 
 export interface IRCKitMessageMenuItem {
@@ -54,7 +61,20 @@ export interface IRCKitMessageMenuItem {
   readonly filter?: (message: IRCKitCachedMessage) => boolean,
 }
 
-export const canReactToMessage = (message: IRCKitCachedMessage): boolean => message.sentStatus === SentStatus.SENT;
+export const canReactToMessage = (message: IRCKitCachedMessage): boolean => (
+  !!message.messageUId && message.sentStatus === SentStatus.SENT
+);
+
+const forwardableMessageTypes: string[] = [
+  MessageType.TEXT, MessageType.IMAGE, MessageType.IMAGE_V2, MessageType.FILE,
+  MessageType.RICH_CONTENT, MessageType.HQ_VOICE, MessageType.VOICE,
+  MessageType.COMBINE, MessageType.COMBINE_V2, MessageType.GIF,
+  MessageType.SIGHT, MessageType.REFERENCE,
+];
+
+export const canForwardMessage = (message: IRCKitCachedMessage): boolean => (
+  forwardableMessageTypes.includes(message.messageType) && message.sentStatus !== SentStatus.SENDING && message.sentStatus !== SentStatus.FAILED
+);
 
 const defaultMenu: IRCKitMessageMenuItem[] = [
   { id: RCKitMessageMenuID.EDIT, icon: MSG_MENU_EDIT_ICON },
@@ -68,7 +88,7 @@ const defaultMenu: IRCKitMessageMenuItem[] = [
     icon: MSG_MENU_REPLY_ICON,
     // 引用/回复 仅限文本消息、文件消息、图片消息、图文消息、引用消息，其他不显示
     filter: (message) => {
-      const types: string[] = [MessageType.TEXT, MessageType.IMAGE, MessageType.FILE, MessageType.RICH_CONTENT, MessageType.REFERENCE];
+      const types: string[] = [MessageType.TEXT, MessageType.IMAGE, MessageType.IMAGE_V2, MessageType.FILE, MessageType.RICH_CONTENT, MessageType.REFERENCE];
       return types.includes(message.messageType) && message.sentStatus !== SentStatus.SENDING && message.sentStatus !== SentStatus.FAILED;
     },
   },
@@ -85,15 +105,7 @@ const defaultMenu: IRCKitMessageMenuItem[] = [
   {
     id: RCKitMessageMenuID.FORWARD,
     icon: MSG_MENU_FORWARD_ICON,
-    filter: (message) => {
-      const types: string[] = [
-        MessageType.TEXT, MessageType.IMAGE, MessageType.FILE,
-        MessageType.RICH_CONTENT, MessageType.HQ_VOICE, MessageType.VOICE,
-        MessageType.COMBINE, MessageType.COMBINE_V2, MessageType.GIF,
-        MessageType.SIGHT, MessageType.FILE, MessageType.REFERENCE,
-      ];
-      return types.includes(message.messageType) && message.sentStatus !== SentStatus.SENDING && message.sentStatus !== SentStatus.FAILED;
-    },
+    filter: canForwardMessage,
   },
   {
     id: RCKitMessageMenuID.MULTI_CHOICE,
@@ -103,6 +115,19 @@ const defaultMenu: IRCKitMessageMenuItem[] = [
     id: RCKitMessageMenuID.DELETE,
     icon: MSG_MENU_DEELTE_ICON,
     filter: (message) => message.sentStatus !== SentStatus.SENDING,
+  },
+  {
+    id: RCKitMessageMenuID.CREATE_THREAD,
+    icon: MSG_MENU_THREAD_ICON,
+    filter: (message) => !!message.messageUId
+      && [SentStatus.SENT, SentStatus.RECEIVED, SentStatus.READ].includes(message.sentStatus!)
+      && message.threadInfo?.isParent !== true && !message.threadInfo?.parentId,
+  },
+  {
+    id: RCKitMessageMenuID.OPEN_THREAD,
+    icon: MSG_MENU_THREAD_ICON,
+    filter: (message) => !!message.threadInfo?.parentId
+      || (message.threadInfo?.isParent === true && !!message.messageUId),
   },
 ];
 
@@ -133,14 +158,21 @@ export class MessageMenu extends RCKitModule {
     this._speechToTextStore = store;
   }
 
-  getMenu(message: IRCKitCachedMessage): IRCKitMessageMenuItem[] {
+  getMenu(message: IRCKitCachedMessage, forConversationList = true, speechToTextVisible?: boolean): IRCKitMessageMenuItem[] {
     const isSTTEnabled = getAppSettings()?.isSpeechToTextEnabled || false;
     const isMessageInSendingOrFailed = [SentStatus.SENDING, SentStatus.FAILED].includes(message.sentStatus!);
-    const isHQVoice = message.messageType === MessageType.HQ_VOICE;
-    const hasConverted = this._speechToTextStore?.hasConverted(message.messageUId || '') || false;
+    const isLocalThreadMessage = !message.messageUId && !isMessageInSendingOrFailed
+      && (!!message.threadInfo?.parentId || message.threadInfo?.isParent === true);
+    const showThreadActions = this.ctx.store.getCommandSwitch(RCKitCommand.THREAD_MESSAGE_ENABLED)
+      && isPrivOrGroupConversation(message);
     // 构建基础菜单
     let menu = this._menu.filter((item) => {
-      if (item.id === RCKitMessageMenuID.EDIT && !this.ctx.message.canEdit(message, true)) {
+      if (isLocalThreadMessage && (item.id === RCKitMessageMenuID.RECALL || item.id === RCKitMessageMenuID.REPLY
+        || item.id === RCKitMessageMenuID.DELETE)) return false;
+      if (!showThreadActions && (item.id === RCKitMessageMenuID.CREATE_THREAD || item.id === RCKitMessageMenuID.OPEN_THREAD)) {
+        return false;
+      }
+      if (item.id === RCKitMessageMenuID.EDIT && !this.ctx.message.canEdit(message, forConversationList)) {
         return false;
       }
       if (item.id === RCKitMessageMenuID.REACTIONS && !this.ctx.isMessageReactionEnabled) {
@@ -167,8 +199,8 @@ export class MessageMenu extends RCKitModule {
     });
 
     // 处理转文字菜单
-    if (isSTTEnabled && isHQVoice && !isMessageInSendingOrFailed) {
-      if (hasConverted) {
+    if (isSTTEnabled && message.messageType === MessageType.HQ_VOICE && message.messageUId && !isMessageInSendingOrFailed) {
+      if (speechToTextVisible ?? this._speechToTextStore?.hasConverted(message.messageUId)) {
         // 显示取消转文字按钮
         menu.push({
           id: RCKitMessageMenuID.CANCEL_SPEECH_TO_TEXT,
